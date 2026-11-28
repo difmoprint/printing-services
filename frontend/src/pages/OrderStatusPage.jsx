@@ -1,0 +1,226 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  CheckCircle2,
+  Clock,
+  Printer,
+  AlertOctagon,
+  RefreshCw,
+  Shield,
+  PlusCircle,
+} from 'lucide-react';
+import { api } from '../services/api';
+import { useLanguage } from '../i18n/LanguageContext';
+import StepIndicator from '../components/StepIndicator';
+import StatusBadge from '../components/StatusBadge';
+
+export default function OrderStatusPage() {
+  const { orderNumber } = useParams();
+  const { t } = useLanguage();
+  const [order, setOrder] = useState(null);
+  const [kiosk, setKiosk] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const fetchOrder = useCallback(async () => {
+    try {
+      const res = await api.getOrder(orderNumber);
+      setOrder(res.order);
+      setKiosk(res.kiosk);
+      setError('');
+    } catch (err) {
+      setError(err.message || 'Order not found');
+    } finally {
+      setLoading(false);
+    }
+  }, [orderNumber]);
+
+  useEffect(() => {
+    fetchOrder();
+    const timer = setInterval(() => {
+      fetchOrder();
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [fetchOrder]);
+
+  if (loading) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-12 text-center text-slate-500">
+        Loading order...
+      </div>
+    );
+  }
+
+  if (error || !order) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-10">
+        <div className="bg-white rounded-2xl border border-red-200 p-6 text-center space-y-4">
+          <AlertOctagon className="w-12 h-12 text-red-500 mx-auto" />
+          <div className="font-bold text-lg text-slate-900">{error || 'Order not found'}</div>
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 text-white font-semibold"
+          >
+            {t.home}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const isCashPending = order.status === 'Pending cash confirmation';
+  const isReady = order.status === 'Ready';
+  const isFailed = order.status === 'Failed' || order.status === 'Cancelled';
+  const isPrinting = order.status === 'Printing' || order.status === 'Paid';
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-6 sm:py-8 space-y-5">
+      <StepIndicator currentStep={4} />
+
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-7 shadow-xs space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <div className="text-xs text-slate-500">{t.orderNumberLabel}</div>
+            <div className="text-2xl font-extrabold font-mono text-slate-900">
+              {order.order_number}
+            </div>
+          </div>
+          <div className="flex flex-col sm:items-end gap-1">
+            <div className="text-xs text-slate-500">{t.statusLabel}</div>
+            <StatusBadge status={order.status} />
+          </div>
+        </div>
+
+        {/* Visual Progress Bar */}
+        {!isFailed && (
+          <div className="grid grid-cols-4 gap-2 text-center">
+            {[
+              { label: t.statuses.Uploaded, active: true },
+              {
+                label: order.payment_method === 'cash_counter' ? t.statuses['Pending cash confirmation'] : t.statuses.Paid,
+                active: order.payment_status === 'paid' || isCashPending || isPrinting || isReady,
+              },
+              { label: t.statuses.Printing, active: isPrinting || isReady },
+              { label: t.statuses.Ready, active: isReady },
+            ].map((stage, idx) => (
+              <div key={idx} className="space-y-1.5">
+                <div
+                  className={`h-2 rounded-full transition ${
+                    stage.active ? 'bg-emerald-500' : 'bg-slate-200'
+                  }`}
+                />
+                <div className={`text-[11px] font-semibold ${stage.active ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {stage.label}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Cash Token QR */}
+        {isCashPending && (
+          <div className="bg-orange-50 border-2 border-orange-200 rounded-2xl p-5 text-center space-y-4">
+            <h2 className="text-lg font-bold text-orange-950">{t.cashTokenTitle}</h2>
+            <div className="inline-block bg-white p-4 rounded-2xl border border-orange-200 shadow-xs">
+              <QRCodeSVG
+                value={`CSC-CASH:${order.order_number}:${order.total_price_inr}`}
+                size={160}
+              />
+            </div>
+            <div className="text-2xl font-extrabold text-orange-900">
+              ₹{order.total_price_inr}
+            </div>
+            <p className="text-sm text-orange-800">{t.cashTokenDesc}</p>
+          </div>
+        )}
+
+        {/* Printing in progress */}
+        {isPrinting && (
+          <div className="bg-teal-50 border border-teal-200 rounded-2xl p-6 text-center space-y-3">
+            <Printer className="w-12 h-12 text-teal-600 mx-auto animate-bounce" />
+            <h2 className="text-lg font-bold text-teal-950">{t.statuses.Printing}</h2>
+            <p className="text-sm text-teal-700 flex items-center justify-center gap-1.5">
+              <Clock className="w-4 h-4" />
+              <span>~{order.estimated_seconds} {t.secondsUnit}</span>
+            </p>
+          </div>
+        )}
+
+        {/* Ready */}
+        {isReady && (
+          <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-6 text-center space-y-3">
+            <CheckCircle2 className="w-14 h-14 text-emerald-600 mx-auto" />
+            <h2 className="text-xl font-extrabold text-emerald-950">{t.collectionTitle}</h2>
+            <p className="text-sm text-emerald-800">{t.collectionDesc}</p>
+            {kiosk && (
+              <div className="inline-block bg-white px-4 py-2 rounded-xl border border-emerald-200 text-sm font-semibold text-emerald-900">
+                {kiosk.name} — {kiosk.location}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Failed / Cancelled */}
+        {isFailed && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-5 text-center space-y-2">
+            <AlertOctagon className="w-12 h-12 text-red-600 mx-auto" />
+            <h2 className="text-lg font-bold text-red-950">{t.failedTitle}</h2>
+            {order.failure_reason && (
+              <p className="text-sm font-medium text-red-800">{order.failure_reason}</p>
+            )}
+            <p className="text-xs text-red-700">{t.failedDesc}</p>
+          </div>
+        )}
+
+        {/* Order Details */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="text-xs text-slate-500">{t.fileName}</div>
+            <div className="font-semibold text-slate-900 truncate">{order.original_filename}</div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="text-xs text-slate-500">{t.pageCount}</div>
+            <div className="font-semibold text-slate-900">
+              {order.page_count} × {order.copies}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="text-xs text-slate-500">{t.colorModeLabel}</div>
+            <div className="font-semibold text-slate-900 uppercase">
+              {order.color_mode} / {order.paper_size}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="text-xs text-slate-500">{t.totalPrice}</div>
+            <div className="font-bold text-slate-900">₹{order.total_price_inr}</div>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
+          <Shield className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <span>{t.privacyDeleteNote}</span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button
+            type="button"
+            onClick={fetchOrder}
+            className="flex-1 py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>{t.refreshStatus}</span>
+          </button>
+          <Link
+            to={`/kiosk/${order.kiosk_id}`}
+            className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-2"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>{t.printAnother}</span>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
