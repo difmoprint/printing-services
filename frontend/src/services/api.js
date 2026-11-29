@@ -167,6 +167,25 @@ export const api = {
     }
   },
 
+  async checkKioskPrinter(kioskId) {
+    try {
+      return await tryFetch(`/api/kiosks/${encodeURIComponent(kioskId)}/printer-check`);
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      const db = loadPreviewDb();
+      const kiosk = db.kiosks.find((k) => k.id === kioskId);
+      if (!kiosk) return { available: false, status: 'offline', reason: 'Kiosk not found', isPreviewFallback: true };
+      const available = kiosk.printer_status === 'online';
+      return {
+        available,
+        status: kiosk.printer_status,
+        reason: available ? '' : `Printer is ${kiosk.printer_status}`,
+        kiosk,
+        isPreviewFallback: true,
+      };
+    }
+  },
+
   async createOrderUpload({ kioskId, file, colorMode, paperSize, sides, copies }) {
     const formData = new FormData();
     formData.append('kioskId', kioskId);
@@ -293,9 +312,12 @@ export const api = {
         throw new Error('Simulated UPI payment failure.');
       }
       const kiosk = db.kiosks.find((k) => k.id === order.kiosk_id);
+      const approvalMode = db.printApprovalMode || 'manual';
       order.payment_status = 'paid';
       order.gateway_payment_id = `demo_pay_${Date.now()}`;
-      if (kiosk && kiosk.printer_status !== 'online') {
+      if (approvalMode === 'manual') {
+        order.status = 'Pending admin approval';
+      } else if (kiosk && kiosk.printer_status !== 'online') {
         order.status = 'Failed';
         order.failure_reason = `Printer ${kiosk.printer_status}`;
       } else {
@@ -394,7 +416,9 @@ export const api = {
           .filter((o) => o.payment_status === 'paid')
           .reduce((acc, o) => acc + Number(o.total_price_inr || 0), 0),
         pendingCash: db.orders.filter((o) => o.status === 'Pending cash confirmation').length,
+        pendingApproval: db.orders.filter((o) => o.status === 'Pending admin approval').length,
         failedJobs: db.orders.filter((o) => o.status === 'Failed').length,
+        printApprovalMode: db.printApprovalMode || 'manual',
         isPreviewFallback: true,
       };
     }
@@ -416,6 +440,54 @@ export const api = {
       if (filters.kioskId) orders = orders.filter((o) => o.kiosk_id === filters.kioskId);
       if (filters.date) orders = orders.filter((o) => (o.created_at || '').startsWith(filters.date));
       return { orders, isPreviewFallback: true };
+    }
+  },
+
+  async updateAdminSettings(printApprovalMode) {
+    try {
+      return await tryFetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printApprovalMode }),
+      });
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      const db = loadPreviewDb();
+      db.printApprovalMode = printApprovalMode === 'automatic' ? 'automatic' : 'manual';
+      savePreviewDb(db);
+      return { printApprovalMode: db.printApprovalMode, isPreviewFallback: true };
+    }
+  },
+
+  async approvePrintOrder(orderNumber) {
+    try {
+      return await tryFetch(`/api/admin/orders/${encodeURIComponent(orderNumber)}/approve-print`, {
+        method: 'POST',
+      });
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      const db = loadPreviewDb();
+      const order = db.orders.find((o) => o.order_number === orderNumber);
+      if (!order) throw new Error('Order not found');
+      const kiosk = db.kiosks.find((k) => k.id === order.kiosk_id);
+      if (kiosk && kiosk.printer_status !== 'online') {
+        order.status = 'Failed';
+        order.failure_reason = `Printer ${kiosk.printer_status}`;
+      } else {
+        order.status = 'Printing';
+        setTimeout(() => {
+          const latest = loadPreviewDb();
+          const target = latest.orders.find((o) => o.order_number === orderNumber);
+          if (target && target.status === 'Printing') {
+            target.status = 'Ready';
+            target.updated_at = new Date().toISOString();
+            savePreviewDb(latest);
+          }
+        }, 4000);
+      }
+      order.updated_at = new Date().toISOString();
+      savePreviewDb(db);
+      return { order, isPreviewFallback: true };
     }
   },
 
@@ -597,5 +669,38 @@ export const api = {
       const db = loadPreviewDb();
       return { logs: db.auditLogs, isPreviewFallback: true };
     }
+  },
+
+  async getSystemPrinters() {
+    try {
+      return await tryFetch('/api/admin/system-printers');
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      return { printers: [], printerMode: 'demo', isPreviewFallback: true };
+    }
+  },
+
+  async testPrintToPrinter(printerName) {
+    return tryFetch('/api/admin/system-printers/test-print', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ printerName }),
+    });
+  },
+
+  async setPrinterMode(mode) {
+    return tryFetch('/api/admin/printer-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+  },
+
+  async bindKioskPrinter(kioskId, printerName) {
+    return tryFetch(`/api/admin/kiosks/${encodeURIComponent(kioskId)}/printer-name`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ printerName }),
+    });
   },
 };

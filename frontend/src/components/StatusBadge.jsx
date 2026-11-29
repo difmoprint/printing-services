@@ -5,6 +5,7 @@ const STATUS_STYLES = {
   Uploaded: 'bg-slate-100 text-slate-700 border-slate-300',
   'Awaiting payment': 'bg-amber-50 text-amber-800 border-amber-300',
   'Pending cash confirmation': 'bg-orange-50 text-orange-800 border-orange-300',
+  'Pending admin approval': 'bg-amber-50 text-amber-900 border-amber-300',
   Paid: 'bg-emerald-50 text-emerald-800 border-emerald-300',
   Printing: 'bg-teal-50 text-teal-800 border-teal-300 animate-pulse',
   Ready: 'bg-emerald-50 text-emerald-800 border-emerald-300',

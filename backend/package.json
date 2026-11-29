@@ -1,0 +1,22 @@
+{
+  "name": "humanless-printer-backend",
+  "version": "1.0.0",
+  "description": "Self-Service Printing Kiosk Backend (CSC Kiosk MVP)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4"
+  }
+}

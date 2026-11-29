@@ -202,18 +202,35 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
             {kiosks.length > 0 && (
-              <select
-                value={selectedKioskId}
-                onChange={(e) => setSelectedKioskId(e.target.value)}
-                aria-label={t.chooseKioskLabel}
-                className="sm:w-1/2 px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {kiosks.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.name} ({k.location})
-                  </option>
-                ))}
-              </select>
+              <div className="sm:w-1/2 space-y-1.5">
+                <select
+                  value={selectedKioskId}
+                  onChange={(e) => setSelectedKioskId(e.target.value)}
+                  aria-label={t.chooseKioskLabel}
+                  className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  {kiosks.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.name} ({k.location}) — {k.printer_status === 'online' ? t.kioskOnline : k.printer_status}
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const activeKiosk = kiosks.find((k) => k.id === selectedKioskId);
+                  if (!activeKiosk) return null;
+                  return activeKiosk.printer_status === 'online' ? (
+                    <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5 px-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{activeKiosk.printer_name} — {t.printerReadyMsg}</span>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-semibold text-red-700 flex items-center gap-1.5 px-1">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      <span>{activeKiosk.printer_name} — {t.printerUnavailableMsg}</span>
+                    </div>
+                  );
+                })()}
+              </div>
             )}
 
             <button

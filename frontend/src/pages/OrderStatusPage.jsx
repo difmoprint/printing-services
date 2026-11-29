@@ -11,6 +11,7 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { getSocket } from '../services/socket';
 import { useLanguage } from '../i18n/LanguageContext';
 import StepIndicator from '../components/StepIndicator';
 import StatusBadge from '../components/StatusBadge';
@@ -38,11 +39,39 @@ export default function OrderStatusPage() {
 
   useEffect(() => {
     fetchOrder();
+
+    const socket = getSocket();
+    socket.emit('join:order', orderNumber);
+
+    const onOrderUpdated = ({ order: updated }) => {
+      if (updated && updated.order_number === orderNumber) {
+        setOrder(updated);
+      }
+    };
+
+    const onKioskUpdated = ({ kiosk: updatedKiosk }) => {
+      if (updatedKiosk) {
+        setKiosk((prev) => (prev && prev.id === updatedKiosk.id ? updatedKiosk : prev));
+      }
+    };
+
+    socket.on('order:updated', onOrderUpdated);
+    socket.on('kiosk:updated', onKioskUpdated);
+
+    // Fallback poll only if socket is disconnected (e.g., frontend-only preview mode)
     const timer = setInterval(() => {
-      fetchOrder();
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [fetchOrder]);
+      if (!socket.connected) {
+        fetchOrder();
+      }
+    }, 3000);
+
+    return () => {
+      clearInterval(timer);
+      socket.emit('leave:order', orderNumber);
+      socket.off('order:updated', onOrderUpdated);
+      socket.off('kiosk:updated', onKioskUpdated);
+    };
+  }, [fetchOrder, orderNumber]);
 
   if (loading) {
     return (
@@ -72,11 +101,12 @@ export default function OrderStatusPage() {
   const isCashPending = order.status === 'Pending cash confirmation';
   const isReady = order.status === 'Ready';
   const isFailed = order.status === 'Failed' || order.status === 'Cancelled';
+  const isAdminApprovalPending = order.status === 'Pending admin approval';
   const isPrinting = order.status === 'Printing' || order.status === 'Paid';
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-6 sm:py-8 space-y-5">
-      <StepIndicator currentStep={4} />
+      <StepIndicator currentStep={5} />
 
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-7 shadow-xs space-y-6">
         {/* Header */}
@@ -133,6 +163,15 @@ export default function OrderStatusPage() {
               ₹{order.total_price_inr}
             </div>
             <p className="text-sm text-orange-800">{t.cashTokenDesc}</p>
+          </div>
+        )}
+
+        {/* Waiting for Admin Approval after Payment */}
+        {isAdminApprovalPending && (
+          <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-6 text-center space-y-3">
+            <Clock className="w-12 h-12 text-amber-600 mx-auto animate-pulse" />
+            <h2 className="text-lg font-bold text-amber-950">{t.pendingAdminTitle}</h2>
+            <p className="text-sm text-amber-800">{t.pendingAdminDesc}</p>
           </div>
         )}
 

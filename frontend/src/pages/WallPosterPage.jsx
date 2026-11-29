@@ -1,0 +1,95 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
+import { Printer, ArrowLeft, QrCode, Upload, CreditCard, CheckCircle2 } from 'lucide-react';
+import { api } from '../services/api';
+import { useLanguage } from '../i18n/LanguageContext';
+
+export default function WallPosterPage({ systemInfo }) {
+  const { kioskId } = useParams();
+  const { t } = useLanguage();
+  const [kiosk, setKiosk] = useState(null);
+
+  useEffect(() => {
+    api.getKiosk(kioskId).then((res) => setKiosk(res.kiosk)).catch(() => {});
+  }, [kioskId]);
+
+  const origin =
+    window.location.hostname === 'localhost' && systemInfo?.lanIp && systemInfo.lanIp !== 'localhost'
+      ? `${window.location.protocol}//${systemInfo.lanIp}:${window.location.port}`
+      : window.location.origin;
+
+  const kioskUrl = `${origin}/kiosk/${kioskId}`;
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-6 space-y-5">
+      {/* Controls (hidden when printing) */}
+      <div className="flex items-center justify-between gap-3 print:hidden">
+        <Link
+          to="/admin"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-sm font-semibold text-slate-700"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.backBtn}</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer shadow-sm"
+        >
+          <Printer className="w-4 h-4" />
+          <span>{t.printWallPosterBtn}</span>
+        </button>
+      </div>
+
+      {/* Printable A4 Wall Poster */}
+      <div className="bg-white rounded-3xl border-4 border-emerald-600 p-8 sm:p-10 text-center space-y-7 shadow-md print:shadow-none print:border-4">
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold uppercase tracking-wider">
+            <QrCode className="w-4 h-4" />
+            <span>{kiosk ? kiosk.name : kioskId}</span>
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
+            {t.wallPosterTitle}
+          </h1>
+          <p className="text-base sm:text-lg font-semibold text-emerald-700">
+            {t.wallPosterSub}
+          </p>
+        </div>
+
+        {/* Big Scannable QR Code */}
+        <div className="inline-flex flex-col items-center bg-slate-50 p-6 rounded-3xl border-2 border-slate-200">
+          <QRCodeSVG value={kioskUrl} size={260} level="H" />
+          <div className="mt-3 text-xs font-mono text-slate-500 break-all max-w-xs">
+            {kioskUrl}
+          </div>
+        </div>
+
+        {/* 3 Simple Steps */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <QrCode className="w-6 h-6 text-emerald-600" />
+            <div className="font-bold text-slate-900 text-sm">{t.wallPosterStep1}</div>
+          </div>
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <Upload className="w-6 h-6 text-emerald-600" />
+            <div className="font-bold text-slate-900 text-sm">{t.wallPosterStep2}</div>
+          </div>
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <CreditCard className="w-6 h-6 text-emerald-600" />
+            <div className="font-bold text-slate-900 text-sm">{t.wallPosterStep3}</div>
+          </div>
+        </div>
+
+        {/* Rates & Footer */}
+        <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+          <span className="inline-flex items-center gap-1.5 text-emerald-700">
+            <CheckCircle2 className="w-4 h-4" />
+            B&W ₹2/page • Color ₹10/page
+          </span>
+          <span>{t.wallPosterFooter}</span>
+        </div>
+      </div>
+    </div>
+  );
+}

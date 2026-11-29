@@ -8,6 +8,7 @@ import KioskOrderPage from './pages/KioskOrderPage';
 import OrderStatusPage from './pages/OrderStatusPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import WallPosterPage from './pages/WallPosterPage';
 
 export default function App() {
   const [systemInfo, setSystemInfo] = useState(null);
@@ -27,7 +28,8 @@ export default function App() {
               <Route path="/kiosk/:kioskId" element={<KioskOrderPage systemInfo={systemInfo} />} />
               <Route path="/order/:orderNumber" element={<OrderStatusPage />} />
               <Route path="/admin/login" element={<AdminLoginPage />} />
-              <Route path="/admin" element={<AdminDashboardPage />} />
+              <Route path="/admin" element={<AdminDashboardPage systemInfo={systemInfo} />} />
+              <Route path="/poster/:kioskId" element={<WallPosterPage systemInfo={systemInfo} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
