@@ -21,6 +21,8 @@ const {
   printPosterToKiosk,
   getPrinterMode,
   setPrinterMode,
+  startPrinterHealthCheck,
+  applyLiveKioskStatus,
 } = require('./services/printerService');
 const { startCleanupScheduler } = require('./services/cleanupService');
 const { initSocket, emitOrderUpdate, emitKioskUpdate, emitSettingsUpdate } = require('./socket');
@@ -105,7 +107,7 @@ app.get('/api/health', async (_req, res) => {
     ok: true,
     lanIp: config.lanIp,
     paymentMode: config.paymentMode,
-    printerMode: config.printerMode,
+    printerMode: getPrinterMode(),
     printApprovalMode: await getPrintApprovalMode(),
     pricing: await getPricing(),
     maxFileSizeMb: config.maxFileSizeMb,
@@ -116,13 +118,13 @@ app.get('/api/health', async (_req, res) => {
 // Public kiosks
 app.get('/api/kiosks', async (_req, res) => {
   const kiosks = await collections().kiosks.find({ is_active: 1 }).sort({ id: 1 }).toArray();
-  res.json({ kiosks });
+  res.json({ kiosks: kiosks.map(applyLiveKioskStatus) });
 });
 
 app.get('/api/kiosks/:kioskId', async (req, res) => {
   const kiosk = await collections().kiosks.findOne({ id: req.params.kioskId });
   if (!kiosk) return res.status(404).json({ error: 'Kiosk not found' });
-  return res.json({ kiosk });
+  return res.json({ kiosk: applyLiveKioskStatus(kiosk) });
 });
 
 // Public: Real-time printer availability check before payment/print
@@ -199,6 +201,20 @@ app.post('/api/orders', upload.single('document'), async (req, res) => {
     };
 
     await collections().orders.insertOne(orderDoc);
+    const fileBuffer = fs.readFileSync(req.file.path);
+    await collections().orderFiles.updateOne(
+      { order_number: orderNumber },
+      {
+        $set: {
+          order_number: orderNumber,
+          stored_filename: req.file.filename,
+          mime_type: inspected.mimeType,
+          data: fileBuffer,
+          created_at: now,
+        },
+      },
+      { upsert: true }
+    );
     const order = await collections().orders.findOne({ order_number: orderNumber });
     emitOrderUpdate(order);
     return res.status(201).json({ order });
@@ -361,7 +377,7 @@ app.get('/api/orders/:orderNumber', async (req, res) => {
   const order = await collections().orders.findOne({ order_number: req.params.orderNumber });
   if (!order) return res.status(404).json({ error: 'Order not found' });
   const kiosk = await collections().kiosks.findOne({ id: order.kiosk_id });
-  return res.json({ order, kiosk });
+  return res.json({ order, kiosk: applyLiveKioskStatus(kiosk) });
 });
 
 // Admin: Login
@@ -485,6 +501,7 @@ app.post('/api/admin/orders/:orderNumber/cancel', requireAdmin, async (req, res)
   );
 
   deleteStoredFile(order.stored_filename);
+  await collections().orderFiles.deleteOne({ order_number: order.order_number });
   await orders.updateOne({ order_number: order.order_number }, { $set: { file_deleted: 1 } });
 
   await logAudit(req.admin.username, 'CANCEL_ORDER', 'order', order.order_number, reason);
@@ -632,11 +649,11 @@ app.get('/api/admin/system-printers', requireAdmin, async (_req, res) => {
   res.json({ printers, printerMode: getPrinterMode() });
 });
 
-// Admin: Switch printer mode between demo and local_os
+// Admin: Switch printer mode between demo, local_os, and remote_worker
 app.post('/api/admin/printer-mode', requireAdmin, async (req, res) => {
   const mode = req.body?.mode;
-  if (mode !== 'demo' && mode !== 'local_os') {
-    return res.status(400).json({ error: 'Mode must be demo or local_os.' });
+  if (mode !== 'demo' && mode !== 'local_os' && mode !== 'remote_worker') {
+    return res.status(400).json({ error: 'Mode must be demo, local_os, or remote_worker.' });
   }
   const updated = setPrinterMode(mode);
   await logAudit(req.admin.username, 'PRINTER_MODE_CHANGE', 'system', 'printer_mode', updated);
@@ -690,6 +707,7 @@ if (require.main === module) {
   initDb()
     .then(() => {
       startCleanupScheduler();
+      startPrinterHealthCheck();
       httpServer.listen(config.port, () => {
         console.log(`[Backend] CSC Print Kiosk API + Socket.IO running on http://localhost:${config.port}`);
         console.log(`[Backend] Payment mode: ${config.paymentMode} | Printer mode: ${config.printerMode}`);

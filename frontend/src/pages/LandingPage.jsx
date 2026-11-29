@@ -223,7 +223,7 @@ export default function LandingPage({ systemInfo }) {
                   if (!activeKiosk) return null;
                   return (
                     <div className="flex items-center gap-2 px-1">
-                      <PrinterStatusBadge status={activeKiosk.printer_status} compact />
+                      <PrinterStatusBadge status={activeKiosk.printer_status} printerMode={systemInfo?.printerMode} compact />
                       <span className="text-xs font-semibold text-slate-600 truncate">
                         {activeKiosk.printer_name}
                       </span>

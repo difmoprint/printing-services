@@ -15,12 +15,17 @@ export default function Header({ systemInfo }) {
   const [primaryKiosk, setPrimaryKiosk] = useState(null);
 
   useEffect(() => {
-    api
-      .listKiosks()
-      .then((res) => {
-        if (res?.kiosks?.length > 0) setPrimaryKiosk(res.kiosks[0]);
-      })
-      .catch(() => {});
+    const fetchKiosks = () => {
+      api
+        .listKiosks()
+        .then((res) => {
+          if (res?.kiosks?.length > 0) setPrimaryKiosk(res.kiosks[0]);
+        })
+        .catch(() => {});
+    };
+
+    fetchKiosks();
+    const poll = setInterval(fetchKiosks, 15000);
 
     const socket = getSocket();
     const onKioskUpdate = (updated) => {
@@ -28,7 +33,10 @@ export default function Header({ systemInfo }) {
       setPrimaryKiosk((prev) => (!prev || prev.id === updated.id ? updated : prev));
     };
     socket.on('kiosk_updated', onKioskUpdate);
-    return () => socket.off('kiosk_updated', onKioskUpdate);
+    return () => {
+      clearInterval(poll);
+      socket.off('kiosk_updated', onKioskUpdate);
+    };
   }, []);
 
   const handleLogout = () => {
@@ -72,10 +80,13 @@ export default function Header({ systemInfo }) {
           {primaryKiosk && (
             <PrinterStatusBadge
               status={primaryKiosk.printer_status}
+              printerMode={systemInfo?.printerMode}
               label={
-                primaryKiosk.printer_status === 'online'
-                  ? `Printer Online`
-                  : `Printer ${primaryKiosk.printer_status}`
+                systemInfo?.printerMode === 'demo'
+                  ? 'Demo Mode'
+                  : primaryKiosk.printer_status === 'online'
+                    ? `Printer Online`
+                    : `Printer ${primaryKiosk.printer_status}`
               }
               compact
             />

@@ -20,6 +20,7 @@ function collections() {
     operators: database.collection('operators'),
     kiosks: database.collection('kiosks'),
     orders: database.collection('orders'),
+    orderFiles: database.collection('order_files'),
     auditLogs: database.collection('audit_logs'),
     settings: database.collection('settings'),
   };
@@ -33,6 +34,7 @@ async function ensureIndexes() {
     cols.orders.createIndex({ order_number: 1 }, { unique: true }),
     cols.orders.createIndex({ created_at: -1 }),
     cols.orders.createIndex({ status: 1 }),
+    cols.orderFiles.createIndex({ order_number: 1 }, { unique: true }),
     cols.auditLogs.createIndex({ created_at: -1 }),
     cols.settings.createIndex({ key: 1 }, { unique: true }),
   ]);

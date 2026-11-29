@@ -716,7 +716,7 @@ export default function AdminDashboardPage({ systemInfo }) {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-mono text-slate-400">{kiosk.id}</span>
-                        <PrinterStatusBadge status={kiosk.printer_status} compact />
+                        <PrinterStatusBadge status={kiosk.printer_status} printerMode={printerMode} compact />
                       </div>
                       <h3 className="font-bold text-lg text-slate-900">{kiosk.name}</h3>
                       <div className="text-sm text-slate-600">{kiosk.location}</div>

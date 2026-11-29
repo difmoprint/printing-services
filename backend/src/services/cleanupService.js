@@ -17,6 +17,7 @@ async function runDocumentCleanup() {
     for (const row of expired) {
       try {
         deleteStoredFile(row.stored_filename);
+        await collections().orderFiles.deleteOne({ order_number: row.order_number });
         await collections().orders.updateOne(
           { order_number: row.order_number },
           { $set: { file_deleted: 1, updated_at: nowIso() } }

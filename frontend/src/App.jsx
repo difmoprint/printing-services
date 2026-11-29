@@ -32,7 +32,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<LandingPage systemInfo={systemInfo} />} />
               <Route path="/kiosk/:kioskId" element={<KioskOrderPage systemInfo={systemInfo} />} />
-              <Route path="/order/:orderNumber" element={<OrderStatusPage />} />
+              <Route path="/order/:orderNumber" element={<OrderStatusPage systemInfo={systemInfo} />} />
               <Route path="/admin/login" element={<AdminLoginPage />} />
               <Route path="/admin" element={<AdminDashboardPage systemInfo={systemInfo} />} />
               <Route path="/poster/:kioskId" element={<WallPosterPage systemInfo={systemInfo} />} />

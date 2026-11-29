@@ -13,14 +13,37 @@ const { emitOrderUpdate } = require('../socket');
 const execFileAsync = promisify(execFile);
 const activePrintTimers = new Map();
 let runtimePrinterMode = config.printerMode;
+let _healthCheckInterval = null;
+
+const WORKER_HEARTBEAT_TTL_MS = 35000;
+
+function isWorkerHeartbeatFresh(kiosk) {
+  if (!kiosk?.machine_last_seen_at) return false;
+  const ts = Date.parse(kiosk.machine_last_seen_at);
+  return Number.isFinite(ts) && Date.now() - ts <= WORKER_HEARTBEAT_TTL_MS;
+}
+
+function applyLiveKioskStatus(kiosk) {
+  if (!kiosk) return kiosk;
+  if (runtimePrinterMode === 'remote_worker' && !isWorkerHeartbeatFresh(kiosk)) {
+    return {
+      ...kiosk,
+      printer_status: 'offline',
+      printer_error_message: 'Connected print machine is offline.',
+    };
+  }
+  return kiosk;
+}
 
 function getPrinterMode() {
   return runtimePrinterMode;
 }
 
 function setPrinterMode(mode) {
-  if (mode === 'demo' || mode === 'local_os' || mode === 'local_bridge') {
+  if (mode === 'demo' || mode === 'local_os' || mode === 'local_bridge' || mode === 'remote_worker') {
     runtimePrinterMode = mode;
+    // Restart health check when mode changes
+    startPrinterHealthCheck();
   }
   return runtimePrinterMode;
 }
@@ -154,12 +177,72 @@ async function checkPrinterAvailability(kioskId) {
     }
   }
 
+  if (runtimePrinterMode === 'remote_worker') {
+    if (!isWorkerHeartbeatFresh(kiosk)) {
+      return {
+        available: false,
+        status: 'offline',
+        reason: 'Connected print machine is offline. Please ensure the local print agent is running and printer is connected.',
+        kiosk: applyLiveKioskStatus(kiosk),
+      };
+    }
+  }
+
   return {
     available: true,
-    status: 'online',
+    status: runtimePrinterMode === 'demo' ? 'demo' : 'online',
     mode: runtimePrinterMode,
     kiosk,
   };
+}
+
+/**
+ * Sends a local file path directly to the kiosk's OS-installed printer.
+ */
+async function printFileToLocalOsPrinter(filePath, kiosk, order) {
+  if (process.platform === 'win32') {
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Start-Process -FilePath '${filePath.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
+      ],
+      { timeout: 15000 }
+    );
+    return;
+  }
+
+  const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
+  const isZjStreamPrinter =
+    /m1136|p1102|m1005|m1212/i.test(kiosk.printer_name) && fs.existsSync(foo2xqxBin);
+
+  if (isZjStreamPrinter) {
+    let pdfPath = filePath;
+    let tmpPdf = null;
+    if (!/\.pdf$/i.test(filePath)) {
+      tmpPdf = path.join(os.tmpdir(), `csc-img-${Date.now()}.pdf`);
+      await execFileAsync('sips', ['-Z', '2400', '-s', 'format', 'pdf', filePath, '--out', tmpPdf], { timeout: 20000 });
+      pdfPath = tmpPdf;
+    }
+    try {
+      const xqxPath = path.join(os.tmpdir(), `csc-job-${Date.now()}.xqx`);
+      const paper = String(order.paper_size || 'A4').toLowerCase() === 'a3' ? 'a3' : 'a4';
+      const geom = paper === 'a3' ? '7016x9921' : '4960x7016';
+      const paperCode = paper === 'a3' ? '8' : '9';
+      const cmd = `gs -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE=${paper} -dFIXEDMEDIA -dPDFFitPage -r600x600 -sDEVICE=pbmraw -sOutputFile=- "${pdfPath}" | "${foo2xqxBin}" -r600x600 -g${geom} -p${paperCode} > "${xqxPath}" && lp -d "${kiosk.printer_name}" -o raw -n ${Number(order.copies || 1)} "${xqxPath}" && rm -f "${xqxPath}"`;
+      await execFileAsync('/bin/sh', ['-c', cmd], { timeout: 60000 });
+    } finally {
+      if (tmpPdf && fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
+    }
+  } else {
+    const lpArgs = ['-d', kiosk.printer_name, '-n', String(order.copies || 1)];
+    if (order.paper_size) lpArgs.push('-o', `media=${order.paper_size}`);
+    if (order.sides === 'double') lpArgs.push('-o', 'sides=two-sided-long-edge');
+    if (order.color_mode === 'bw') lpArgs.push('-o', 'ColorModel=Gray');
+    lpArgs.push(filePath);
+    await execFileAsync('lp', lpArgs, { timeout: 15000 });
+  }
 }
 
 /**
@@ -189,56 +272,20 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
 
   await orders.updateOne(
     { order_number: orderNumber },
-    { $set: { status: 'Printing', failure_reason: '', updated_at: nowIso() } }
+    { $set: { status: 'Printing', failure_reason: '', worker_claimed_at: null, updated_at: nowIso() } }
   );
   await logAudit(actor, 'PRINT_STARTED', 'order', orderNumber, `Mode: ${runtimePrinterMode}, Kiosk: ${kiosk.id}`);
   emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
 
+  if (runtimePrinterMode === 'remote_worker') {
+    // Live mode: stays in 'Printing' until the connected local print worker prints it and marks 'Ready'
+    return { dispatched: true, mode: 'remote_worker', status: 'Printing' };
+  }
+
   if (runtimePrinterMode === 'local_os') {
     try {
       const filePath = getSafeUploadPath(order.stored_filename);
-      if (process.platform === 'win32') {
-        await execFileAsync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            `Start-Process -FilePath '${filePath.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
-          ],
-          { timeout: 15000 }
-        );
-      } else {
-        const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
-        const isZjStreamPrinter =
-          /m1136|p1102|m1005|m1212/i.test(kiosk.printer_name) && fs.existsSync(foo2xqxBin);
-
-        if (isZjStreamPrinter) {
-          let pdfPath = filePath;
-          let tmpPdf = null;
-          if (!/\.pdf$/i.test(filePath)) {
-            tmpPdf = path.join(os.tmpdir(), `csc-img-${Date.now()}.pdf`);
-            await execFileAsync('sips', ['-Z', '2400', '-s', 'format', 'pdf', filePath, '--out', tmpPdf], { timeout: 20000 });
-            pdfPath = tmpPdf;
-          }
-          try {
-            const xqxPath = path.join(os.tmpdir(), `csc-job-${Date.now()}.xqx`);
-            const paper = String(order.paper_size || 'A4').toLowerCase() === 'a3' ? 'a3' : 'a4';
-            const geom = paper === 'a3' ? '7016x9921' : '4960x7016';
-            const paperCode = paper === 'a3' ? '8' : '9';
-            const cmd = `gs -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE=${paper} -dFIXEDMEDIA -dPDFFitPage -r600x600 -sDEVICE=pbmraw -sOutputFile=- "${pdfPath}" | "${foo2xqxBin}" -r600x600 -g${geom} -p${paperCode} > "${xqxPath}" && lp -d "${kiosk.printer_name}" -o raw -n ${Number(order.copies || 1)} "${xqxPath}" && rm -f "${xqxPath}"`;
-            await execFileAsync('/bin/sh', ['-c', cmd], { timeout: 60000 });
-          } finally {
-            if (tmpPdf && fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
-          }
-        } else {
-          const lpArgs = ['-d', kiosk.printer_name, '-n', String(order.copies || 1)];
-          if (order.paper_size) lpArgs.push('-o', `media=${order.paper_size}`);
-          if (order.sides === 'double') lpArgs.push('-o', 'sides=two-sided-long-edge');
-          if (order.color_mode === 'bw') lpArgs.push('-o', 'ColorModel=Gray');
-          lpArgs.push(filePath);
-          await execFileAsync('lp', lpArgs, { timeout: 15000 });
-        }
-      }
+      await printFileToLocalOsPrinter(filePath, kiosk, order);
       const retentionMins = config.documentRetentionMinutes;
       const now = nowIso();
       const deleteAfter = new Date(Date.now() + retentionMins * 60 * 1000).toISOString();
@@ -568,12 +615,82 @@ async function printPosterToKiosk(kiosk, kioskUrl, actor = 'operator', imageData
   }
 }
 
+/**
+ * Periodically checks OS printer connectivity and auto-updates kiosk printer_status in DB.
+ * Only runs in local_os mode — in demo mode kiosks keep their DB-stored status.
+ */
+async function runPrinterHealthCheck() {
+  if (runtimePrinterMode !== 'local_os') return;
+  try {
+    const { kiosks } = collections();
+    const allKiosks = await kiosks.find({}).toArray();
+    const sysPrinters = await listAvailableSystemPrinters();
+
+    for (const kiosk of allKiosks) {
+      if (!kiosk.printer_name) continue;
+      const match = sysPrinters.find(
+        (p) => p.name.toLowerCase() === String(kiosk.printer_name).toLowerCase()
+      );
+
+      let newStatus = 'offline';
+      let errorMsg = '';
+
+      if (!match) {
+        newStatus = 'offline';
+        errorMsg = `Printer "${kiosk.printer_name}" not found on this machine.`;
+      } else if (!match.isNormal) {
+        newStatus = 'error';
+        errorMsg = `Printer status: ${match.statusLabel}`;
+      } else {
+        newStatus = 'online';
+        errorMsg = '';
+      }
+
+      // Only update if status actually changed
+      if (kiosk.printer_status !== newStatus || kiosk.printer_error_message !== errorMsg) {
+        await kiosks.updateOne(
+          { id: kiosk.id },
+          { $set: { printer_status: newStatus, printer_error_message: errorMsg } }
+        );
+        const updated = await kiosks.findOne({ id: kiosk.id });
+        emitKioskUpdate(updated);
+        console.log(`[HealthCheck] Kiosk ${kiosk.id} printer "${kiosk.printer_name}" → ${newStatus} ${errorMsg}`);
+      }
+    }
+  } catch (err) {
+    console.error('[HealthCheck] Printer health check failed:', err.message);
+  }
+}
+
+/**
+ * Starts the periodic printer health check (every 15 seconds in local_os mode).
+ */
+function startPrinterHealthCheck() {
+  if (_healthCheckInterval) {
+    clearInterval(_healthCheckInterval);
+    _healthCheckInterval = null;
+  }
+  if (runtimePrinterMode === 'local_os') {
+    // Run immediately once, then every 15s
+    runPrinterHealthCheck();
+    _healthCheckInterval = setInterval(runPrinterHealthCheck, 15000);
+    console.log('[HealthCheck] Printer health check started (every 15s, local_os mode)');
+  } else {
+    console.log(`[HealthCheck] Printer health check disabled (mode: ${runtimePrinterMode})`);
+  }
+}
+
 module.exports = {
   listAvailableSystemPrinters,
   checkPrinterAvailability,
   dispatchToPrinter,
+  printFileToLocalOsPrinter,
   sendTestPrintPage,
   printPosterToKiosk,
   getPrinterMode,
   setPrinterMode,
+  startPrinterHealthCheck,
+  runPrinterHealthCheck,
+  applyLiveKioskStatus,
+  isWorkerHeartbeatFresh,
 };

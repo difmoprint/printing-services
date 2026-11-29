@@ -168,7 +168,7 @@ export default function KioskOrderPage({ systemInfo }) {
               <div className="font-bold text-slate-900">{kiosk.name}</div>
             </div>
           </div>
-          <PrinterStatusBadge status={kiosk.printer_status} />
+          <PrinterStatusBadge status={kiosk.printer_status} printerMode={systemInfo?.printerMode} />
         </div>
       )}
 

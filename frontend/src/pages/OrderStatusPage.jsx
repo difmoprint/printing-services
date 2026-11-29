@@ -10,6 +10,7 @@ import {
   Shield,
   PlusCircle,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getSocket } from '../services/socket';
@@ -18,7 +19,7 @@ import StepIndicator from '../components/StepIndicator';
 import StatusBadge from '../components/StatusBadge';
 import PrintingIllustration from '../components/PrintingIllustration';
 
-export default function OrderStatusPage() {
+export default function OrderStatusPage({ systemInfo }) {
   const { orderNumber } = useParams();
   const { t } = useLanguage();
   const [order, setOrder] = useState(null);
@@ -60,9 +61,9 @@ export default function OrderStatusPage() {
     socket.on('order:updated', onOrderUpdated);
     socket.on('kiosk:updated', onKioskUpdated);
 
-    // Fallback poll only if socket is disconnected (e.g., frontend-only preview mode)
+    // Poll periodically when socket is disconnected or using remote Vercel API
     const timer = setInterval(() => {
-      if (!socket.connected) {
+      if (!socket.connected || import.meta.env.VITE_API_URL) {
         fetchOrder();
       }
     }, 3000);
@@ -193,9 +194,19 @@ export default function OrderStatusPage() {
         {/* Ready */}
         {isReady && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-2.5 animate-pop-in">
+            {systemInfo?.printerMode === 'demo' && (
+              <div className="bg-amber-100 border border-amber-300 rounded-xl p-3 flex items-center justify-center gap-2 text-amber-900 text-xs font-semibold mb-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>⚠ Demo Mode — No actual print was sent. Connect a physical printer and switch to local_os mode for real printing.</span>
+              </div>
+            )}
             <PrintingIllustration variant="ready" />
             <h2 className="text-xl font-extrabold text-emerald-950">{t.collectionTitle}</h2>
-            <p className="text-sm text-emerald-800">{t.collectionDesc}</p>
+            <p className="text-sm text-emerald-800">
+              {systemInfo?.printerMode === 'demo'
+                ? 'This is a simulated print. No physical page was printed.'
+                : t.collectionDesc}
+            </p>
             {kiosk && (
               <div className="inline-block bg-white px-4 py-2 rounded-xl border border-emerald-200 text-sm font-semibold text-emerald-900">
                 {kiosk.name} — {kiosk.location}
