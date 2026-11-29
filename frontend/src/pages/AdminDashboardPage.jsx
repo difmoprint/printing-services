@@ -592,28 +592,34 @@ export default function AdminDashboardPage({ systemInfo }) {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const next = printerMode === 'local_os' ? 'demo' : 'local_os';
-                    const res = await api.setPrinterMode(next);
-                    setPrinterMode(res.printerMode);
-                    setTestPrintMsg({
-                      type: 'ok',
-                      text:
-                        res.printerMode === 'local_os'
-                          ? 'Direct OS Printing ENABLED for customer orders.'
-                          : 'Switched to Demo Printer Mode.',
-                    });
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
-                    printerMode === 'local_os'
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-amber-50 text-amber-900 border-amber-300'
-                  }`}
-                >
-                  {printerMode === 'local_os' ? 'Direct Print: ON (local_os)' : 'Direct Print: OFF (demo)'}
-                </button>
+                {printerMode === 'remote_worker' ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white border border-violet-600">
+                    🖨️ Live Worker Mode (remote_worker)
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = printerMode === 'local_os' ? 'demo' : 'local_os';
+                      const res = await api.setPrinterMode(next);
+                      setPrinterMode(res.printerMode);
+                      setTestPrintMsg({
+                        type: 'ok',
+                        text:
+                          res.printerMode === 'local_os'
+                            ? 'Direct OS Printing ENABLED for customer orders.'
+                            : 'Switched to Demo Printer Mode.',
+                      });
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
+                      printerMode === 'local_os'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-amber-50 text-amber-900 border-amber-300'
+                    }`}
+                  >
+                    {printerMode === 'local_os' ? 'Direct Print: ON (local_os)' : 'Direct Print: OFF (demo)'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={loadAll}
