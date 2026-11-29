@@ -21,6 +21,7 @@ function collections() {
     kiosks: database.collection('kiosks'),
     orders: database.collection('orders'),
     orderFiles: database.collection('order_files'),
+    workerTasks: database.collection('worker_tasks'),
     auditLogs: database.collection('audit_logs'),
     settings: database.collection('settings'),
   };

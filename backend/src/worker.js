@@ -6,6 +6,7 @@ const { initDb, collections, logAudit, nowIso } = require('./db');
 const {
   listAvailableSystemPrinters,
   printFileToLocalOsPrinter,
+  sendTestPrintPage,
 } = require('./services/printerService');
 const { getSafeUploadPath } = require('./services/fileService');
 
@@ -21,6 +22,12 @@ async function syncPrinterHeartbeat() {
     ]);
 
     const now = nowIso();
+    await collections().settings.updateOne(
+      { key: 'worker_printers' },
+      { $set: { key: 'worker_printers', value: sysPrinters, machine_name: MACHINE_NAME, updated_at: now } },
+      { upsert: true }
+    );
+
     for (const kiosk of allKiosks) {
       const match = sysPrinters.find(
         (p) => p.name.toLowerCase() === String(kiosk.printer_name || '').toLowerCase()
@@ -170,12 +177,67 @@ async function processPendingPrintJobs() {
   }
 }
 
+async function processWorkerTasks() {
+  try {
+    const { workerTasks } = collections();
+    const claimed = await workerTasks.findOneAndUpdate(
+      { status: 'pending' },
+      { $set: { status: 'processing', updated_at: nowIso() } },
+      { sort: { created_at: 1 }, returnDocument: 'after' }
+    );
+    const task = claimed?.value !== undefined ? claimed.value : claimed;
+    if (!task) return;
+
+    console.log(`[Worker] Processing ${task.type} task ${task.id} for ${task.printer_name}`);
+    let tmpPdf = null;
+    try {
+      if (task.type === 'test_print') {
+        await sendTestPrintPage(task.printer_name, task.actor || 'operator');
+      } else if (task.type === 'poster') {
+        if (!task.pdf_data) throw new Error('Poster PDF data missing.');
+        tmpPdf = path.join(os.tmpdir(), `csc-poster-${task.id}.pdf`);
+        const buf = Buffer.isBuffer(task.pdf_data)
+          ? task.pdf_data
+          : Buffer.from(task.pdf_data.buffer || task.pdf_data);
+        fs.writeFileSync(tmpPdf, buf);
+        await printFileToLocalOsPrinter(
+          tmpPdf,
+          { printer_name: task.printer_name },
+          { paper_size: 'A4', copies: 1, sides: 'single', color_mode: 'bw' }
+        );
+      }
+      await workerTasks.updateOne(
+        { id: task.id },
+        { $set: { status: 'done', pdf_data: null, updated_at: nowIso() } }
+      );
+      console.log(`[Worker] Completed ${task.type} task ${task.id}`);
+    } catch (err) {
+      await workerTasks.updateOne(
+        { id: task.id },
+        { $set: { status: 'failed', error: err.message, pdf_data: null, updated_at: nowIso() } }
+      );
+      console.error(`[Worker] Failed ${task.type} task ${task.id}:`, err.message);
+    } finally {
+      if (tmpPdf && fs.existsSync(tmpPdf)) {
+        try {
+          fs.unlinkSync(tmpPdf);
+        } catch {}
+      }
+    }
+  } catch (err) {
+    console.error('[Worker] Task loop error:', err.message);
+  }
+}
+
 async function main() {
   await initDb();
   console.log(`[Worker] CSC Local Print Agent started on ${MACHINE_NAME}`);
   await syncPrinterHeartbeat();
   setInterval(syncPrinterHeartbeat, 5000);
-  setInterval(processPendingPrintJobs, 2000);
+  setInterval(() => {
+    processPendingPrintJobs();
+    processWorkerTasks();
+  }, 2000);
 }
 
 main().catch((err) => {

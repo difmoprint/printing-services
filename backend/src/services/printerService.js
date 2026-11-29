@@ -396,12 +396,58 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
   return { dispatched: true, mode: 'demo', status: 'Printing' };
 }
 
+async function enqueueWorkerTaskAndWait({ type, printerName, kioskId = null, pdfBuffer = null, actor = 'operator' }, timeoutMs = 15000) {
+  const { workerTasks } = collections();
+  const taskId = `wt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await workerTasks.insertOne({
+    id: taskId,
+    type,
+    printer_name: printerName,
+    kiosk_id: kioskId,
+    pdf_data: pdfBuffer || null,
+    status: 'pending',
+    error: '',
+    actor,
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  });
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const task = await workerTasks.findOne({ id: taskId });
+    if (task?.status === 'done') {
+      return { ok: true, printerName, message: `Sent to "${printerName}" via connected print machine.` };
+    }
+    if (task?.status === 'failed') {
+      throw new Error(task.error || `Print failed on "${printerName}".`);
+    }
+  }
+  return {
+    ok: true,
+    queued: true,
+    printerName,
+    message: `Queued to "${printerName}" on connected print machine.`,
+  };
+}
+
 /**
  * Sends a direct test page to an OS-installed printer for testing.
  */
 async function sendTestPrintPage(printerName, actor = 'operator') {
   if (!printerName) {
     throw new Error('Printer name is required.');
+  }
+
+  if (runtimePrinterMode === 'remote_worker') {
+    const kiosks = await collections().kiosks.find({ is_active: 1 }).toArray();
+    const matchKiosk = kiosks.find((k) => String(k.printer_name || '').toLowerCase() === String(printerName).toLowerCase());
+    if (matchKiosk && !isWorkerHeartbeatFresh(matchKiosk)) {
+      throw new Error('Connected print machine is offline. Start the local print agent first.');
+    }
+    const result = await enqueueWorkerTaskAndWait({ type: 'test_print', printerName, actor });
+    await logAudit(actor, 'TEST_PRINT', 'printer', printerName, result.message);
+    return result;
   }
 
   const printers = await listAvailableSystemPrinters();
@@ -585,6 +631,23 @@ async function printPosterToKiosk(kiosk, kioskUrl, actor = 'operator', imageData
   }
 
   const pdfBytes = await pdfDoc.save();
+
+  if (runtimePrinterMode === 'remote_worker') {
+    const availability = await checkPrinterAvailability(kiosk.id);
+    if (!availability.available) {
+      throw new Error(availability.reason || `Printer "${kiosk.printer_name}" is offline.`);
+    }
+    const result = await enqueueWorkerTaskAndWait({
+      type: 'poster',
+      printerName: kiosk.printer_name,
+      kioskId: kiosk.id,
+      pdfBuffer: Buffer.from(pdfBytes),
+      actor,
+    });
+    await logAudit(actor, 'PRINT_POSTER', 'kiosk', kiosk.id, `Poster printed via worker on ${kiosk.printer_name}`);
+    return result;
+  }
+
   const tmpPdf = path.join(os.tmpdir(), `csc-poster-${kiosk.id}-${Date.now()}.pdf`);
   fs.writeFileSync(tmpPdf, pdfBytes);
 

@@ -645,8 +645,14 @@ app.get('/api/admin/audit-logs', requireAdmin, async (_req, res) => {
 
 // Admin: Detect OS printers available on the host machine
 app.get('/api/admin/system-printers', requireAdmin, async (_req, res) => {
+  const mode = getPrinterMode();
+  if (mode === 'remote_worker') {
+    const row = await collections().settings.findOne({ key: 'worker_printers' });
+    const printers = Array.isArray(row?.value) ? row.value : [];
+    return res.json({ printers, printerMode: mode, machineName: row?.machine_name || '' });
+  }
   const printers = await listAvailableSystemPrinters();
-  res.json({ printers, printerMode: getPrinterMode() });
+  return res.json({ printers, printerMode: mode });
 });
 
 // Admin: Switch printer mode between demo, local_os, and remote_worker
