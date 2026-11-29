@@ -20,7 +20,7 @@ export default function PaymentSelector({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
       <div className="flex items-center justify-between">
         <h2 className="text-lg sm:text-xl font-bold text-slate-900">{t.paymentTitle}</h2>
         <div className="text-xl font-extrabold text-emerald-700">₹{order.total_price_inr}</div>

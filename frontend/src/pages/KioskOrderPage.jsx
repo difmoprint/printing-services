@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Printer, AlertTriangle, FileText, Palette, Image as ImageIcon, BookOpen, Maximize2, ArrowLeft, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Printer, AlertTriangle, FileText, Palette, Image as ImageIcon, BookOpen, Maximize2, ArrowLeft, CheckCircle2, RefreshCw, Loader2 } from 'lucide-react';
 import { api, computeQuoteClientPreview } from '../services/api';
 import { getSocket } from '../services/socket';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -9,6 +9,7 @@ import FileUploadZone from '../components/FileUploadZone';
 import DocumentPreview from '../components/DocumentPreview';
 import PrintOptionsForm from '../components/PrintOptionsForm';
 import PaymentSelector from '../components/PaymentSelector';
+import PrinterStatusBadge from '../components/PrinterStatusBadge';
 
 export default function KioskOrderPage({ systemInfo }) {
   const { kioskId } = useParams();
@@ -154,10 +155,10 @@ export default function KioskOrderPage({ systemInfo }) {
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 sm:py-8">
+    <div className="max-w-3xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
       {/* Kiosk Banner */}
       {kiosk && (
-        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3 shadow-xs">
+        <div className="mb-4 bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <Printer className="w-5 h-5" />
@@ -167,19 +168,21 @@ export default function KioskOrderPage({ systemInfo }) {
               <div className="font-bold text-slate-900">{kiosk.name}</div>
             </div>
           </div>
-          {kiosk.printer_status !== 'online' && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-amber-100 text-amber-900">
-              <AlertTriangle className="w-4 h-4" />
-              {kiosk.printer_status}
-            </span>
-          )}
+          <PrinterStatusBadge status={kiosk.printer_status} />
         </div>
       )}
 
       <StepIndicator currentStep={step} />
 
+      {loading && (
+        <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold flex items-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>Processing...</span>
+        </div>
+      )}
+
       {step === 1 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
           <div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900">{t.selectServiceTitle}</h2>
             <p className="text-sm text-slate-600 mt-1">{t.selectServiceDesc}</p>

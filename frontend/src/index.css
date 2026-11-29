@@ -5,3 +5,67 @@
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
   }
 }
+
+@keyframes paper-feed {
+  0% {
+    transform: translateY(-22px);
+    opacity: 0.2;
+  }
+  45% {
+    transform: translateY(0px);
+    opacity: 1;
+  }
+  85% {
+    transform: translateY(6px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-22px);
+    opacity: 0.2;
+  }
+}
+
+@keyframes print-head {
+  0%, 100% {
+    transform: translateX(-16px);
+  }
+  50% {
+    transform: translateX(16px);
+  }
+}
+
+@keyframes float-soft {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.88);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-paper-feed {
+  animation: paper-feed 2.2s ease-in-out infinite;
+}
+
+.animate-print-head {
+  animation: print-head 1.1s ease-in-out infinite;
+}
+
+.animate-float-soft {
+  animation: float-soft 2.4s ease-in-out infinite;
+}
+
+.animate-pop-in {
+  animation: pop-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

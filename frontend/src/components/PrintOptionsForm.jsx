@@ -18,7 +18,7 @@ export default function PrintOptionsForm({
       onClick={onClick}
       className={`p-3.5 sm:p-4 rounded-xl border-2 text-left transition cursor-pointer ${
         active
-          ? 'border-emerald-600 bg-emerald-50 text-emerald-950 shadow-xs'
+          ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
           : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
       }`}
     >
@@ -29,7 +29,7 @@ export default function PrintOptionsForm({
 
   return (
     <div className="space-y-5">
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
         <h2 className="text-lg sm:text-xl font-bold text-slate-900">{t.optionsTitle}</h2>
 
         {/* Color Mode */}
@@ -125,7 +125,7 @@ export default function PrintOptionsForm({
       </div>
 
       {/* Live Quote Summary */}
-      <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-sm">
+      <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6">
         <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-3">
           {t.summaryTitle}
         </div>

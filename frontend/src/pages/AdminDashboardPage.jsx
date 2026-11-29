@@ -17,6 +17,7 @@ import { api } from '../services/api';
 import { getSocket } from '../services/socket';
 import { useLanguage } from '../i18n/LanguageContext';
 import StatusBadge from '../components/StatusBadge';
+import PrinterStatusBadge from '../components/PrinterStatusBadge';
 
 export default function AdminDashboardPage({ systemInfo }) {
   const { t } = useLanguage();
@@ -43,6 +44,11 @@ export default function AdminDashboardPage({ systemInfo }) {
   const [printerMode, setPrinterMode] = useState('demo');
   const [testPrintMsg, setTestPrintMsg] = useState({ type: '', text: '' });
   const [testingPrinter, setTestingPrinter] = useState('');
+  const [pricing, setPricing] = useState(
+    systemInfo?.pricing || { bw: { a4: 2, a3: 5 }, color: { a4: 10, a3: 20 } }
+  );
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [pricingMsg, setPricingMsg] = useState({ type: '', text: '' });
 
   const loadAll = useCallback(async () => {
     if (!localStorage.getItem('csc_admin_token')) {
@@ -50,16 +56,20 @@ export default function AdminDashboardPage({ systemInfo }) {
       return;
     }
     try {
-      const [sumRes, ordRes, kioskRes, logRes, sysPrinterRes] = await Promise.all([
+      const [sumRes, ordRes, kioskRes, logRes, sysPrinterRes, sysInfoRes] = await Promise.all([
         api.getAdminSummary(),
         api.getAdminOrders(filters),
         api.listKiosks(),
         api.getAuditLogs(),
         api.getSystemPrinters(),
+        api.getSystemInfo(),
       ]);
       setSummary(sumRes);
       if (sumRes?.printApprovalMode) {
         setApprovalMode(sumRes.printApprovalMode);
+      }
+      if (sysInfoRes?.pricing) {
+        setPricing(sysInfoRes.pricing);
       }
       setOrders(ordRes.orders || []);
       setKiosks(kioskRes.kiosks || []);
@@ -167,14 +177,15 @@ export default function AdminDashboardPage({ systemInfo }) {
 
   const pendingApprovalOrders = orders.filter((o) => o.status === 'Pending admin approval');
   const pendingCashOrders = orders.filter((o) => o.status === 'Pending cash confirmation');
+  const failedOrders = orders.filter((o) => o.status === 'Failed');
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold text-slate-900">{t.adminTitle}</h1>
+    <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 space-y-4 lg:h-[calc(100vh-4.5rem)] lg:flex lg:flex-col lg:overflow-hidden">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
+        <h1 className="text-lg sm:text-2xl font-extrabold text-slate-900">{t.adminTitle}</h1>
         <div className="flex flex-wrap items-center gap-3">
           {/* Manual / Automatic Print Approval Toggle */}
-          <div className="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl p-1 shadow-xs">
+          <div className="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl p-1">
             <span className="text-xs font-bold text-slate-500 px-2">{t.approvalModeLabel}:</span>
             <button
               type="button"
@@ -182,7 +193,7 @@ export default function AdminDashboardPage({ systemInfo }) {
               onClick={() => handleToggleApprovalMode('manual')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
                 approvalMode === 'manual'
-                  ? 'bg-amber-500 text-white shadow-xs'
+                  ? 'bg-amber-500 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -194,7 +205,7 @@ export default function AdminDashboardPage({ systemInfo }) {
               onClick={() => handleToggleApprovalMode('automatic')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
                 approvalMode === 'automatic'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-emerald-600 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -214,56 +225,82 @@ export default function AdminDashboardPage({ systemInfo }) {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">{t.todayOrders}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{summary.todayOrders}</div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
+        <div className="bg-white rounded-xl border border-slate-200 p-3">
+          <div className="text-[11px] sm:text-xs font-semibold text-slate-500">{t.todayOrders}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">{summary.todayOrders}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">{t.todayRevenue}</div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1 flex items-center">
-            <IndianRupee className="w-5 h-5" />
+        <div className="bg-white rounded-xl border border-slate-200 p-3">
+          <div className="text-[11px] sm:text-xs font-semibold text-slate-500">{t.todayRevenue}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-0.5 flex items-center">
+            <IndianRupee className="w-4 h-4 sm:w-5 sm:h-5" />
             <span>{summary.todayRevenue}</span>
           </div>
         </div>
-        <div className="bg-orange-50 rounded-2xl border border-orange-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-orange-800">{t.pendingCashCount}</div>
-          <div className="text-2xl font-extrabold text-orange-950 mt-1">{summary.pendingCash}</div>
+        <div className="bg-orange-50 rounded-xl border border-orange-200 p-3">
+          <div className="text-[11px] sm:text-xs font-semibold text-orange-800">{t.pendingCashCount}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-orange-950 mt-0.5">{summary.pendingCash}</div>
         </div>
-        <div className="bg-red-50 rounded-2xl border border-red-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-red-800">{t.failedJobsCount}</div>
-          <div className="text-2xl font-extrabold text-red-950 mt-1">{summary.failedJobs}</div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setTab('failed_jobs')}
+          className="text-left bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 p-3 cursor-pointer transition"
+        >
+          <div className="text-[11px] sm:text-xs font-semibold text-red-800">{t.failedJobsCount}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-red-950 mt-0.5">{summary.failedJobs}</div>
+        </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
-        {[
-          { id: 'pending_approval', label: `${t.pendingApprovalTab} (${pendingApprovalOrders.length})`, icon: CheckCircle2 },
-          { id: 'pending_cash', label: `${t.tabPendingCash} (${pendingCashOrders.length})`, icon: Banknote },
-          { id: 'all_orders', label: t.tabAllOrders, icon: ClipboardList },
-          { id: 'printers', label: t.tabPrinters, icon: Printer },
-          { id: 'audit', label: t.tabAuditLog, icon: AlertTriangle },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer transition ${
-                active
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Sidebar + Main Content */}
+      <div className="flex flex-col lg:flex-row gap-5 items-start lg:flex-1 lg:min-h-0 lg:items-stretch">
+        <aside className="w-full lg:w-60 shrink-0 bg-white rounded-2xl border border-slate-200 p-2 lg:overflow-y-auto">
+          <nav className="flex lg:flex-col overflow-x-auto gap-1">
+            {[
+              { id: 'pending_approval', label: t.pendingApprovalTab, count: pendingApprovalOrders.length, icon: CheckCircle2 },
+              { id: 'pending_cash', label: t.tabPendingCash, count: pendingCashOrders.length, icon: Banknote },
+              { id: 'failed_jobs', label: 'Retry Failed', count: failedOrders.length, icon: RotateCcw },
+              { id: 'all_orders', label: t.tabAllOrders, icon: ClipboardList },
+              { id: 'printers', label: t.tabPrinters, icon: Printer },
+              { id: 'pricing', label: 'Pricing', icon: IndianRupee },
+              { id: 'audit', label: t.tabAuditLog, icon: AlertTriangle },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer transition lg:w-full ${
+                    active
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </span>
+                  {typeof item.count === 'number' && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : item.count > 0 && item.id === 'failed_jobs'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="flex-1 min-w-0 w-full lg:overflow-y-auto lg:pr-1">
 
       {/* Tab 0: Pending Admin Approval (Paid Online Orders) */}
       {tab === 'pending_approval' && (
@@ -276,7 +313,7 @@ export default function AdminDashboardPage({ systemInfo }) {
             pendingApprovalOrders.map((order) => (
               <div
                 key={order.order_number}
-                className="bg-white rounded-2xl border border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+                className="bg-white rounded-2xl border border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2.5">
@@ -327,7 +364,7 @@ export default function AdminDashboardPage({ systemInfo }) {
             pendingCashOrders.map((order) => (
               <div
                 key={order.order_number}
-                className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+                className="bg-white rounded-2xl border border-orange-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2.5">
@@ -350,6 +387,61 @@ export default function AdminDashboardPage({ systemInfo }) {
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{t.confirmCashBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyOrder === order.order_number}
+                    onClick={() => handleCancel(order.order_number)}
+                    className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-red-50 hover:text-red-700 text-slate-700 font-semibold text-sm cursor-pointer"
+                  >
+                    {t.cancelRefundBtn}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Tab: Failed Jobs (One-Click Retry) */}
+      {tab === 'failed_jobs' && (
+        <div className="space-y-3">
+          {failedOrders.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">
+              No failed print jobs right now.
+            </div>
+          ) : (
+            failedOrders.map((order) => (
+              <div
+                key={order.order_number}
+                className="bg-white rounded-2xl border-2 border-red-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-extrabold text-slate-900">{order.order_number}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+                      Failed
+                    </span>
+                    <span className="text-xs text-slate-500">{order.kiosk_id}</span>
+                  </div>
+                  <div className="text-sm font-semibold text-slate-700">{order.original_filename}</div>
+                  <div className="text-xs text-slate-500">
+                    {order.page_count}p • {order.color_mode.toUpperCase()} • {order.paper_size} • {order.copies}x •{' '}
+                    <span className="font-bold text-slate-900">₹{order.total_price_inr}</span>
+                  </div>
+                  {order.failure_reason && (
+                    <div className="text-xs text-red-600 line-clamp-2 max-w-xl">{order.failure_reason}</div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyOrder === order.order_number}
+                    onClick={() => handleReprint(order.order_number)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>{busyOrder === order.order_number ? 'Printing...' : 'Retry Print'}</span>
                   </button>
                   <button
                     type="button"
@@ -407,7 +499,7 @@ export default function AdminDashboardPage({ systemInfo }) {
             />
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
                 <tr>
@@ -455,7 +547,7 @@ export default function AdminDashboardPage({ systemInfo }) {
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          {t.reprintBtn}
+                          {o.status === 'Failed' ? 'Retry' : t.reprintBtn}
                         </button>
                       )}
                       {o.status !== 'Cancelled' && o.status !== 'Ready' && (
@@ -488,7 +580,7 @@ export default function AdminDashboardPage({ systemInfo }) {
       {tab === 'printers' && (
         <div className="space-y-6">
           {/* Direct OS Printer Testing */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="font-bold text-slate-900 flex items-center gap-2">
@@ -618,11 +710,14 @@ export default function AdminDashboardPage({ systemInfo }) {
               return (
                 <div
                   key={kiosk.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row gap-5 justify-between"
+                  className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row gap-5 justify-between"
                 >
                   <div className="space-y-3 flex-1">
                     <div>
-                      <div className="text-xs font-mono text-slate-400">{kiosk.id}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono text-slate-400">{kiosk.id}</span>
+                        <PrinterStatusBadge status={kiosk.printer_status} compact />
+                      </div>
                       <h3 className="font-bold text-lg text-slate-900">{kiosk.name}</h3>
                       <div className="text-sm text-slate-600">{kiosk.location}</div>
                       <div className="text-xs text-slate-500 mt-0.5">{kiosk.printer_name}</div>
@@ -670,7 +765,7 @@ export default function AdminDashboardPage({ systemInfo }) {
 
           <form
             onSubmit={handleCreateKiosk}
-            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4"
+            className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
           >
             <h3 className="font-bold text-slate-900 flex items-center gap-2">
               <Plus className="w-5 h-5 text-emerald-600" />
@@ -712,9 +807,117 @@ export default function AdminDashboardPage({ systemInfo }) {
         </div>
       )}
 
+      {/* Tab: Pricing Settings */}
+      {tab === 'pricing' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4 max-w-xl">
+          <div>
+            <h3 className="font-bold text-slate-900 flex items-center gap-2">
+              <IndianRupee className="w-5 h-5 text-emerald-600" />
+              <span>Per-Page Print Pricing (₹)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Changes apply immediately to all new customer orders and rate cards.
+            </p>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingPricing(true);
+              setPricingMsg({ type: '', text: '' });
+              try {
+                const res = await api.updatePricing(pricing);
+                if (res?.pricing) setPricing(res.pricing);
+                setPricingMsg({ type: 'ok', text: 'Pricing updated successfully!' });
+              } catch (err) {
+                setPricingMsg({ type: 'err', text: err.message || 'Failed to update pricing.' });
+              } finally {
+                setSavingPricing(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">B&amp;W • A4 (₹/page)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  step="0.5"
+                  required
+                  value={pricing.bw.a4}
+                  onChange={(e) => setPricing({ ...pricing, bw: { ...pricing.bw, a4: e.target.value } })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">B&amp;W • A3 (₹/page)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  step="0.5"
+                  required
+                  value={pricing.bw.a3}
+                  onChange={(e) => setPricing({ ...pricing, bw: { ...pricing.bw, a3: e.target.value } })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Color • A4 (₹/page)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  step="0.5"
+                  required
+                  value={pricing.color.a4}
+                  onChange={(e) => setPricing({ ...pricing, color: { ...pricing.color, a4: e.target.value } })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Color • A3 (₹/page)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  step="0.5"
+                  required
+                  value={pricing.color.a3}
+                  onChange={(e) => setPricing({ ...pricing, color: { ...pricing.color, a3: e.target.value } })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900"
+                />
+              </div>
+            </div>
+
+            {pricingMsg.text && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold ${
+                  pricingMsg.type === 'ok'
+                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border border-red-200 text-red-700'
+                }`}
+              >
+                {pricingMsg.text}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingPricing}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm cursor-pointer"
+            >
+              {savingPricing ? 'Saving...' : 'Save Pricing'}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Tab 4: Audit Log */}
       {tab === 'audit' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
               <tr>
@@ -743,6 +946,8 @@ export default function AdminDashboardPage({ systemInfo }) {
           </table>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

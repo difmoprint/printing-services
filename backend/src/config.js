@@ -15,6 +15,7 @@ function getLanIp() {
 }
 
 const rootDir = path.resolve(__dirname, '..');
+const isVercel = Boolean(process.env.VERCEL);
 
 module.exports = {
   port: Number(process.env.PORT || 4000),
@@ -24,7 +25,9 @@ module.exports = {
   adminUsername: process.env.ADMIN_USERNAME || 'admin',
   adminPassword: process.env.ADMIN_PASSWORD || 'admin123',
   dbPath: path.resolve(rootDir, process.env.DB_PATH || 'storage/kiosk.db'),
-  uploadDir: path.resolve(rootDir, process.env.UPLOAD_DIR || 'storage/uploads'),
+  mongodbUri: process.env.MONGODB_URI || '',
+  mongodbDbName: process.env.MONGODB_DB_NAME || 'printing_kiosk',
+  uploadDir: isVercel ? '/tmp/uploads' : path.resolve(rootDir, process.env.UPLOAD_DIR || 'storage/uploads'),
   maxFileSizeMb: Number(process.env.MAX_FILE_SIZE_MB || 20),
   documentRetentionMinutes: Number(process.env.DOCUMENT_RETENTION_MINUTES || 60),
   paymentMode: process.env.PAYMENT_MODE || 'demo',

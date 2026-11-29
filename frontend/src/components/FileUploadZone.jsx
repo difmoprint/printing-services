@@ -23,7 +23,7 @@ export default function FileUploadZone({ maxFileSizeMb = 20, onFileSelected, err
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6">
       <h2 className="text-lg sm:text-xl font-bold text-slate-900 mb-1">{t.uploadTitle}</h2>
       <p className="text-sm text-slate-600 mb-4">{t.uploadDesc}</p>
 

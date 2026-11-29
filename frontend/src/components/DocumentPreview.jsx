@@ -24,7 +24,7 @@ export default function DocumentPreview({ file, order, onChangeFile }) {
   const isImage = mime.startsWith('image/');
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
+    <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3 mb-4">
         <h3 className="font-bold text-slate-900 text-base sm:text-lg">{t.previewTitle}</h3>
         {onChangeFile && (

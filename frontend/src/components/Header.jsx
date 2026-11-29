@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Printer, Languages, ShieldCheck, LogOut, AlertTriangle } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { api } from '../services/api';
+import { getSocket } from '../services/socket';
+import PrinterStatusBadge from './PrinterStatusBadge';
 
 export default function Header({ systemInfo }) {
   const { t, toggleLang } = useLanguage();
@@ -9,6 +12,24 @@ export default function Header({ systemInfo }) {
   const navigate = useNavigate();
   const isAdmin = location.pathname.startsWith('/admin');
   const hasToken = Boolean(localStorage.getItem('csc_admin_token'));
+  const [primaryKiosk, setPrimaryKiosk] = useState(null);
+
+  useEffect(() => {
+    api
+      .listKiosks()
+      .then((res) => {
+        if (res?.kiosks?.length > 0) setPrimaryKiosk(res.kiosks[0]);
+      })
+      .catch(() => {});
+
+    const socket = getSocket();
+    const onKioskUpdate = (updated) => {
+      if (!updated) return;
+      setPrimaryKiosk((prev) => (!prev || prev.id === updated.id ? updated : prev));
+    };
+    socket.on('kiosk_updated', onKioskUpdate);
+    return () => socket.off('kiosk_updated', onKioskUpdate);
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem('csc_admin_token');
@@ -16,45 +37,56 @@ export default function Header({ systemInfo }) {
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
       {systemInfo?.isPreviewFallback ? (
-        <div className="bg-amber-100 border-b border-amber-300 text-amber-900 text-xs sm:text-sm px-4 py-1.5 flex items-center justify-center gap-2 text-center font-medium">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{t.offlinePreviewBanner}</span>
+        <div className="bg-amber-100 border-b border-amber-300 text-amber-900 text-[11px] sm:text-xs px-3 py-1 flex items-center justify-center gap-1.5 text-center font-medium leading-snug">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{t.offlinePreviewBanner}</span>
         </div>
       ) : systemInfo?.paymentMode === 'demo' || systemInfo?.printerMode === 'demo' ? (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 text-xs sm:text-sm px-4 py-1.5 flex items-center justify-center gap-2 text-center font-medium">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{t.demoBanner}</span>
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 text-[11px] sm:text-xs px-3 py-1 flex items-center justify-center gap-1.5 text-center font-medium leading-snug">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{t.demoBanner}</span>
         </div>
       ) : null}
 
-      <div className="max-w-6xl mx-auto px-4 py-2.5 min-h-16 flex items-center justify-between gap-3">
+      <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
         <Link
           to="/"
-          className="flex items-center gap-3.5 px-3.5 py-2 rounded-2xl bg-emerald-50/90 border border-emerald-200 hover:bg-emerald-100/70 transition group"
+          className="flex items-center gap-2.5 min-w-0 group"
         >
-          <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm group-hover:bg-emerald-700 transition shrink-0">
-            <Printer className="w-6 h-6" />
+          <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center group-hover:bg-emerald-700 transition shrink-0">
+            <Printer className="w-5 h-5" />
           </div>
-          <div className="flex flex-col items-start gap-1.5">
-            <div className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-base sm:text-lg font-extrabold leading-tight">
+          <div className="min-w-0 leading-tight">
+            <div className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
               {t.brandName}
             </div>
-            <div className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-base sm:text-lg font-extrabold leading-tight">
+            <div className="text-[11px] sm:text-xs font-semibold text-emerald-700 truncate">
               {t.brandSub}
             </div>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {primaryKiosk && (
+            <PrinterStatusBadge
+              status={primaryKiosk.printer_status}
+              label={
+                primaryKiosk.printer_status === 'online'
+                  ? `Printer Online`
+                  : `Printer ${primaryKiosk.printer_status}`
+              }
+              compact
+            />
+          )}
           <button
             type="button"
             onClick={toggleLang}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-sm font-semibold text-slate-800 cursor-pointer transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs sm:text-sm font-semibold text-slate-800 cursor-pointer transition"
             aria-label="Switch language"
           >
-            <Languages className="w-4 h-4 text-emerald-600" />
+            <Languages className="w-3.5 h-3.5 text-emerald-600" />
             <span>{t.langToggle}</span>
           </button>
 
@@ -62,17 +94,17 @@ export default function Header({ systemInfo }) {
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm font-medium text-slate-700 cursor-pointer transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer transition"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t.logout}</span>
             </button>
           ) : (
             <Link
               to={hasToken ? '/admin' : '/admin/login'}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition"
             >
-              <ShieldCheck className="w-4 h-4" />
+              <ShieldCheck className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
                 {hasToken ? t.adminDashboard : t.operatorLogin}
               </span>

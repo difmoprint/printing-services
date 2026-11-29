@@ -3,8 +3,10 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+const QRCode = require('qrcode');
 const config = require('../config');
-const { db, logAudit } = require('../db');
+const { collections, logAudit, nowIso } = require('../db');
 const { getSafeUploadPath } = require('./fileService');
 const { emitOrderUpdate } = require('../socket');
 
@@ -24,10 +26,42 @@ function setPrinterMode(mode) {
 }
 
 /**
- * Lists printers installed on the host OS (Windows Get-Printer).
+ * Lists printers installed on the host OS (Windows Get-Printer or macOS/Linux CUPS lpstat).
  */
 async function listAvailableSystemPrinters() {
-  if (process.platform !== 'win32') return [];
+  if (process.platform !== 'win32') {
+    try {
+      const [{ stdout: pOut }, { stdout: vOut }] = await Promise.all([
+        execFileAsync('lpstat', ['-p'], { timeout: 5000 }),
+        execFileAsync('lpstat', ['-v'], { timeout: 5000 }).catch(() => ({ stdout: '' })),
+      ]);
+      const deviceMap = new Map();
+      for (const line of (vOut || '').split('\n')) {
+        const m = line.match(/^device for ([^:]+):\s*(.+)$/);
+        if (m) deviceMap.set(m[1].trim(), m[2].trim());
+      }
+      const printers = [];
+      for (const line of (pOut || '').split('\n')) {
+        const m = line.match(/^printer\s+(\S+)\s+(?:is\s+)?(.+?)(?:\.\s+enabled.*)?$/i);
+        if (!m) continue;
+        const name = m[1].trim();
+        const statusRaw = m[2].trim();
+        const isDisabled = /disabled/i.test(line);
+        const isNormal = !isDisabled && /idle|printing/i.test(statusRaw);
+        printers.push({
+          name,
+          statusCode: isNormal ? 0 : 1,
+          statusLabel: isDisabled ? 'Disabled' : statusRaw,
+          isNormal,
+          driverName: 'CUPS',
+          portName: deviceMap.get(name) || '',
+        });
+      }
+      return printers;
+    } catch {
+      return [];
+    }
+  }
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
@@ -59,7 +93,7 @@ async function listAvailableSystemPrinters() {
  * Checks whether a kiosk's printer is online and available before accepting payment or printing.
  */
 async function checkPrinterAvailability(kioskId) {
-  const kiosk = db.prepare('SELECT * FROM kiosks WHERE id = ?').get(kioskId);
+  const kiosk = await collections().kiosks.findOne({ id: kioskId });
   if (!kiosk || !kiosk.is_active) {
     return { available: false, status: 'offline', reason: 'Kiosk not found or inactive.' };
   }
@@ -132,7 +166,8 @@ async function checkPrinterAvailability(kioskId) {
  * Verifies printer availability, then dispatches a paid order to the printer.
  */
 async function dispatchToPrinter(orderNumber, actor = 'system') {
-  const order = db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber);
+  const { orders, kiosks } = collections();
+  const order = await orders.findOne({ order_number: orderNumber });
   if (!order) throw new Error('Order not found');
 
   if (order.payment_status !== 'paid') {
@@ -142,51 +177,92 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
   // Always check printer availability right before printing
   const availability = await checkPrinterAvailability(order.kiosk_id);
   if (!availability.available) {
-    db.prepare(
-      `UPDATE orders SET status = 'Failed', failure_reason = ?, updated_at = datetime('now') WHERE order_number = ?`
-    ).run(availability.reason, orderNumber);
-    logAudit(actor, 'PRINT_FAILED', 'order', orderNumber, availability.reason);
+    await orders.updateOne(
+      { order_number: orderNumber },
+      { $set: { status: 'Failed', failure_reason: availability.reason, updated_at: nowIso() } }
+    );
+    await logAudit(actor, 'PRINT_FAILED', 'order', orderNumber, availability.reason);
     return { dispatched: false, status: 'Failed', reason: availability.reason };
   }
 
   const kiosk = availability.kiosk;
 
-  db.prepare(
-    `UPDATE orders SET status = 'Printing', failure_reason = '', updated_at = datetime('now') WHERE order_number = ?`
-  ).run(orderNumber);
-  logAudit(actor, 'PRINT_STARTED', 'order', orderNumber, `Mode: ${runtimePrinterMode}, Kiosk: ${kiosk.id}`);
-  emitOrderUpdate(db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber));
+  await orders.updateOne(
+    { order_number: orderNumber },
+    { $set: { status: 'Printing', failure_reason: '', updated_at: nowIso() } }
+  );
+  await logAudit(actor, 'PRINT_STARTED', 'order', orderNumber, `Mode: ${runtimePrinterMode}, Kiosk: ${kiosk.id}`);
+  emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
 
-  if (runtimePrinterMode === 'local_os' && process.platform === 'win32') {
+  if (runtimePrinterMode === 'local_os') {
     try {
       const filePath = getSafeUploadPath(order.stored_filename);
-      await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Start-Process -FilePath '${filePath.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
-        ],
-        { timeout: 15000 }
-      );
+      if (process.platform === 'win32') {
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            `Start-Process -FilePath '${filePath.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
+          ],
+          { timeout: 15000 }
+        );
+      } else {
+        const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
+        const isZjStreamPrinter =
+          /m1136|p1102|m1005|m1212/i.test(kiosk.printer_name) && fs.existsSync(foo2xqxBin);
+
+        if (isZjStreamPrinter) {
+          let pdfPath = filePath;
+          let tmpPdf = null;
+          if (!/\.pdf$/i.test(filePath)) {
+            tmpPdf = path.join(os.tmpdir(), `csc-img-${Date.now()}.pdf`);
+            await execFileAsync('sips', ['-Z', '2400', '-s', 'format', 'pdf', filePath, '--out', tmpPdf], { timeout: 20000 });
+            pdfPath = tmpPdf;
+          }
+          try {
+            const xqxPath = path.join(os.tmpdir(), `csc-job-${Date.now()}.xqx`);
+            const paper = String(order.paper_size || 'A4').toLowerCase() === 'a3' ? 'a3' : 'a4';
+            const geom = paper === 'a3' ? '7016x9921' : '4960x7016';
+            const paperCode = paper === 'a3' ? '8' : '9';
+            const cmd = `gs -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE=${paper} -dFIXEDMEDIA -dPDFFitPage -r600x600 -sDEVICE=pbmraw -sOutputFile=- "${pdfPath}" | "${foo2xqxBin}" -r600x600 -g${geom} -p${paperCode} > "${xqxPath}" && lp -d "${kiosk.printer_name}" -o raw -n ${Number(order.copies || 1)} "${xqxPath}" && rm -f "${xqxPath}"`;
+            await execFileAsync('/bin/sh', ['-c', cmd], { timeout: 60000 });
+          } finally {
+            if (tmpPdf && fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
+          }
+        } else {
+          const lpArgs = ['-d', kiosk.printer_name, '-n', String(order.copies || 1)];
+          if (order.paper_size) lpArgs.push('-o', `media=${order.paper_size}`);
+          if (order.sides === 'double') lpArgs.push('-o', 'sides=two-sided-long-edge');
+          if (order.color_mode === 'bw') lpArgs.push('-o', 'ColorModel=Gray');
+          lpArgs.push(filePath);
+          await execFileAsync('lp', lpArgs, { timeout: 15000 });
+        }
+      }
       const retentionMins = config.documentRetentionMinutes;
-      db.prepare(
-        `UPDATE orders
-         SET status = 'Ready',
-             printed_at = datetime('now'),
-             file_delete_after = datetime('now', '+' || ? || ' minutes'),
-             updated_at = datetime('now')
-         WHERE order_number = ?`
-      ).run(String(retentionMins), orderNumber);
-      logAudit('printer_os', 'PRINT_COMPLETED', 'order', orderNumber, `Sent to ${kiosk.printer_name}`);
-      emitOrderUpdate(db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber));
+      const now = nowIso();
+      const deleteAfter = new Date(Date.now() + retentionMins * 60 * 1000).toISOString();
+      await orders.updateOne(
+        { order_number: orderNumber },
+        {
+          $set: {
+            status: 'Ready',
+            printed_at: now,
+            file_delete_after: deleteAfter,
+            updated_at: now,
+          },
+        }
+      );
+      await logAudit('printer_os', 'PRINT_COMPLETED', 'order', orderNumber, `Sent to ${kiosk.printer_name}`);
+      emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
       return { dispatched: true, mode: 'local_os', status: 'Ready' };
     } catch (err) {
-      db.prepare(
-        `UPDATE orders SET status = 'Failed', failure_reason = ?, updated_at = datetime('now') WHERE order_number = ?`
-      ).run(`OS print error: ${err.message}`, orderNumber);
-      logAudit(actor, 'PRINT_FAILED', 'order', orderNumber, err.message);
-      emitOrderUpdate(db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber));
+      await orders.updateOne(
+        { order_number: orderNumber },
+        { $set: { status: 'Failed', failure_reason: `OS print error: ${err.message}`, updated_at: nowIso() } }
+      );
+      await logAudit(actor, 'PRINT_FAILED', 'order', orderNumber, err.message);
+      emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
       return { dispatched: false, status: 'Failed', reason: err.message };
     }
   }
@@ -215,10 +291,11 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
       }
       return { dispatched: true, mode: 'local_bridge', status: 'Printing' };
     } catch (err) {
-      db.prepare(
-        `UPDATE orders SET status = 'Failed', failure_reason = ?, updated_at = datetime('now') WHERE order_number = ?`
-      ).run(`Print bridge error: ${err.message}`, orderNumber);
-      logAudit(actor, 'PRINT_BRIDGE_ERROR', 'order', orderNumber, err.message);
+      await orders.updateOne(
+        { order_number: orderNumber },
+        { $set: { status: 'Failed', failure_reason: `Print bridge error: ${err.message}`, updated_at: nowIso() } }
+      );
+      await logAudit(actor, 'PRINT_BRIDGE_ERROR', 'order', orderNumber, err.message);
       return { dispatched: false, status: 'Failed', reason: err.message };
     }
   }
@@ -228,34 +305,44 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
     clearTimeout(activePrintTimers.get(orderNumber));
   }
   const simMs = Math.min(8000, Math.max(3500, order.estimated_seconds * 250));
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
     activePrintTimers.delete(orderNumber);
-    const currentOrder = db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber);
-    const currentKiosk = db.prepare('SELECT * FROM kiosks WHERE id = ?').get(order.kiosk_id);
-    if (!currentOrder || currentOrder.status !== 'Printing') return;
+    try {
+      const currentOrder = await orders.findOne({ order_number: orderNumber });
+      const currentKiosk = await kiosks.findOne({ id: order.kiosk_id });
+      if (!currentOrder || currentOrder.status !== 'Printing') return;
 
-    if (currentKiosk && currentKiosk.printer_status !== 'online') {
-      const reason = `Printer interrupted (${currentKiosk.printer_status}).`;
-      db.prepare(
-        `UPDATE orders SET status = 'Failed', failure_reason = ?, updated_at = datetime('now') WHERE order_number = ?`
-      ).run(reason, orderNumber);
-      logAudit('printer_demo', 'PRINT_FAILED', 'order', orderNumber, reason);
-      emitOrderUpdate(db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber));
-      return;
+      if (currentKiosk && currentKiosk.printer_status !== 'online') {
+        const reason = `Printer interrupted (${currentKiosk.printer_status}).`;
+        await orders.updateOne(
+          { order_number: orderNumber },
+          { $set: { status: 'Failed', failure_reason: reason, updated_at: nowIso() } }
+        );
+        await logAudit('printer_demo', 'PRINT_FAILED', 'order', orderNumber, reason);
+        emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
+        return;
+      }
+
+      const retentionMins = config.documentRetentionMinutes;
+      const now = nowIso();
+      const deleteAfter = new Date(Date.now() + retentionMins * 60 * 1000).toISOString();
+      await orders.updateOne(
+        { order_number: orderNumber },
+        {
+          $set: {
+            status: 'Ready',
+            printed_at: now,
+            file_delete_after: deleteAfter,
+            updated_at: now,
+          },
+        }
+      );
+
+      await logAudit('printer_demo', 'PRINT_COMPLETED', 'order', orderNumber, `Auto-delete scheduled in ${retentionMins}m`);
+      emitOrderUpdate(await orders.findOne({ order_number: orderNumber }));
+    } catch (err) {
+      console.error(`Demo print timer error for ${orderNumber}:`, err.message);
     }
-
-    const retentionMins = config.documentRetentionMinutes;
-    db.prepare(
-      `UPDATE orders
-       SET status = 'Ready',
-           printed_at = datetime('now'),
-           file_delete_after = datetime('now', '+' || ? || ' minutes'),
-           updated_at = datetime('now')
-       WHERE order_number = ?`
-    ).run(String(retentionMins), orderNumber);
-
-    logAudit('printer_demo', 'PRINT_COMPLETED', 'order', orderNumber, `Auto-delete scheduled in ${retentionMins}m`);
-    emitOrderUpdate(db.prepare('SELECT * FROM orders WHERE order_number = ?').get(orderNumber));
   }, simMs);
 
   activePrintTimers.set(orderNumber, timer);
@@ -266,9 +353,6 @@ async function dispatchToPrinter(orderNumber, actor = 'system') {
  * Sends a direct test page to an OS-installed printer for testing.
  */
 async function sendTestPrintPage(printerName, actor = 'operator') {
-  if (process.platform !== 'win32') {
-    throw new Error('Direct OS test printing is currently supported on Windows.');
-  }
   if (!printerName) {
     throw new Error('Printer name is required.');
   }
@@ -298,6 +382,34 @@ async function sendTestPrintPage(printerName, actor = 'operator') {
 
   fs.writeFileSync(tmpFile, content, 'utf8');
   try {
+    if (process.platform !== 'win32') {
+      const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
+      if (/m1136|p1102|m1005|m1212/i.test(match.name) && fs.existsSync(foo2xqxBin)) {
+        const psTest = [
+          '%!PS',
+          '/Helvetica-Bold findfont 24 scalefont setfont',
+          '72 720 moveto (CSC SELF-SERVICE PRINTING CENTER) show',
+          '/Helvetica findfont 14 scalefont setfont',
+          `72 685 moveto (Printer: ${match.name}) show`,
+          `72 665 moveto (Port: ${match.portName}) show`,
+          `72 645 moveto (Time: ${new Date().toLocaleString('en-IN')}) show`,
+          '72 625 moveto (Status: Printer Connection OK) show',
+          'showpage',
+        ].join('\n');
+        const psFile = path.join(os.tmpdir(), `csc-test-print-${Date.now()}.ps`);
+        fs.writeFileSync(psFile, psTest, 'utf8');
+        try {
+          const cmd = `gs -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE=a4 -r600x600 -sDEVICE=pbmraw -sOutputFile=- "${psFile}" | "${foo2xqxBin}" -r600x600 -g4960x7016 -p9 | lp -d "${match.name}" -o raw`;
+          await execFileAsync('/bin/sh', ['-c', cmd], { timeout: 15000 });
+        } finally {
+          if (fs.existsSync(psFile)) fs.unlinkSync(psFile);
+        }
+      } else {
+        await execFileAsync('lp', ['-d', match.name, tmpFile], { timeout: 15000 });
+      }
+      await logAudit(actor, 'TEST_PRINT', 'printer', match.name, 'Direct CUPS test page sent');
+      return { ok: true, printerName: match.name, message: `Direct test page printed to "${match.name}".` };
+    }
     const isPortPrompt = String(match.portName || '').toUpperCase().startsWith('PORTPROMPT');
     if (isPortPrompt) {
       const outDir = path.resolve(config.uploadDir, '../test-prints');
@@ -318,7 +430,7 @@ async function sendTestPrintPage(printerName, actor = 'operator') {
         $doc.Print()
       `;
       await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 15000 });
-      logAudit(actor, 'TEST_PRINT', 'printer', match.name, `Saved PDF to ${outPdf}`);
+      await logAudit(actor, 'TEST_PRINT', 'printer', match.name, `Saved PDF to ${outPdf}`);
       return {
         ok: true,
         printerName: match.name,
@@ -336,10 +448,123 @@ async function sendTestPrintPage(printerName, actor = 'operator') {
       ],
       { timeout: 15000 }
     );
-    logAudit(actor, 'TEST_PRINT', 'printer', match.name, 'Direct OS test page sent');
+    await logAudit(actor, 'TEST_PRINT', 'printer', match.name, 'Direct OS test page sent');
     return { ok: true, printerName: match.name, message: `Direct test page printed to "${match.name}".` };
   } finally {
     if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
+}
+
+async function printPosterToKiosk(kiosk, kioskUrl, actor = 'operator', imageDataUrl = '') {
+  if (!kiosk || !kiosk.printer_name) {
+    throw new Error('Kiosk printer is not configured.');
+  }
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+
+  const dataMatch = typeof imageDataUrl === 'string'
+    ? imageDataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i)
+    : null;
+
+  if (dataMatch) {
+    const imgBuf = Buffer.from(dataMatch[2], 'base64');
+    const embedded = dataMatch[1].toLowerCase() === 'png'
+      ? await pdfDoc.embedPng(imgBuf)
+      : await pdfDoc.embedJpg(imgBuf);
+    const margin = 28;
+    const maxW = 595.28 - margin * 2;
+    const maxH = 841.89 - margin * 2;
+    const scale = Math.min(maxW / embedded.width, maxH / embedded.height);
+    const drawW = embedded.width * scale;
+    const drawH = embedded.height * scale;
+    page.drawImage(embedded, {
+      x: (595.28 - drawW) / 2,
+      y: (841.89 - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  } else {
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+    const qrPng = await QRCode.toBuffer(kioskUrl, { width: 420, margin: 2 });
+    const qrImg = await pdfDoc.embedPng(qrPng);
+
+    page.drawText('CSC SELF-SERVICE PRINTING CENTER', {
+      x: 95,
+      y: 770,
+      size: 20,
+      font: fontBold,
+      color: rgb(0.05, 0.35, 0.22),
+    });
+    page.drawText(`${kiosk.name} (${kiosk.location})`, {
+      x: 135,
+      y: 742,
+      size: 13,
+      font: fontReg,
+      color: rgb(0.2, 0.25, 0.3),
+    });
+    page.drawText('Scan QR to Upload & Print Instantly', {
+      x: 155,
+      y: 708,
+      size: 15,
+      font: fontBold,
+      color: rgb(0.1, 0.1, 0.1),
+    });
+
+    page.drawImage(qrImg, { x: 147, y: 370, width: 300, height: 300 });
+
+    page.drawText(kioskUrl, {
+      x: 80,
+      y: 340,
+      size: 10,
+      font: fontReg,
+      color: rgb(0.3, 0.35, 0.4),
+    });
+    page.drawText('1. Scan QR with phone camera   2. Upload PDF/JPG/PNG   3. Pay & Collect Print', {
+      x: 75,
+      y: 290,
+      size: 11,
+      font: fontBold,
+      color: rgb(0.1, 0.1, 0.1),
+    });
+    page.drawText('Rates: B&W Rs.2/page  |  Color Rs.10/page  |  Auto-deleted after printing', {
+      x: 95,
+      y: 255,
+      size: 10,
+      font: fontReg,
+      color: rgb(0.3, 0.35, 0.4),
+    });
+  }
+
+  const pdfBytes = await pdfDoc.save();
+  const tmpPdf = path.join(os.tmpdir(), `csc-poster-${kiosk.id}-${Date.now()}.pdf`);
+  fs.writeFileSync(tmpPdf, pdfBytes);
+
+  try {
+    if (process.platform === 'win32') {
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Start-Process -FilePath '${tmpPdf.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
+        ],
+        { timeout: 15000 }
+      );
+    } else {
+      const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
+      if (/m1136|p1102|m1005|m1212/i.test(kiosk.printer_name) && fs.existsSync(foo2xqxBin)) {
+        const cmd = `gs -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE=a4 -r600x600 -sDEVICE=pbmraw -sOutputFile=- "${tmpPdf}" | "${foo2xqxBin}" -r600x600 -g4960x7016 -p9 | lp -d "${kiosk.printer_name}" -o raw`;
+        await execFileAsync('/bin/sh', ['-c', cmd], { timeout: 20000 });
+      } else {
+        await execFileAsync('lp', ['-d', kiosk.printer_name, tmpPdf], { timeout: 15000 });
+      }
+    }
+    await logAudit(actor, 'PRINT_POSTER', 'kiosk', kiosk.id, `Direct printed poster to ${kiosk.printer_name}`);
+    return { ok: true, printerName: kiosk.printer_name, message: `Poster sent directly to "${kiosk.printer_name}".` };
+  } finally {
+    if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
   }
 }
 
@@ -348,6 +573,7 @@ module.exports = {
   checkPrinterAvailability,
   dispatchToPrinter,
   sendTestPrintPage,
+  printPosterToKiosk,
   getPrinterMode,
   setPrinterMode,
 };

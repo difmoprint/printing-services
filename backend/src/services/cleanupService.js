@@ -1,27 +1,39 @@
-const { db, logAudit } = require('../db');
+const { collections, logAudit, nowIso } = require('../db');
 const { deleteStoredFile } = require('./fileService');
 
-function runDocumentCleanup() {
-  const expired = db
-    .prepare(
-      `SELECT order_number, stored_filename
-       FROM orders
-       WHERE file_deleted = 0
-         AND file_delete_after IS NOT NULL
-         AND datetime(file_delete_after) <= datetime('now')`
-    )
-    .all();
+async function runDocumentCleanup() {
+  try {
+    const now = nowIso();
+    const expired = await collections()
+      .orders.find(
+        {
+          file_deleted: 0,
+          file_delete_after: { $ne: null, $lte: now },
+        },
+        { projection: { order_number: 1, stored_filename: 1 } }
+      )
+      .toArray();
 
-  for (const row of expired) {
-    try {
-      deleteStoredFile(row.stored_filename);
-      db.prepare(`UPDATE orders SET file_deleted = 1, updated_at = datetime('now') WHERE order_number = ?`).run(
-        row.order_number
-      );
-      logAudit('cleanup_job', 'DOCUMENT_AUTO_DELETED', 'order', row.order_number, 'Retention period expired');
-    } catch (err) {
-      console.error(`Cleanup error for ${row.order_number}:`, err.message);
+    for (const row of expired) {
+      try {
+        deleteStoredFile(row.stored_filename);
+        await collections().orders.updateOne(
+          { order_number: row.order_number },
+          { $set: { file_deleted: 1, updated_at: nowIso() } }
+        );
+        await logAudit(
+          'cleanup_job',
+          'DOCUMENT_AUTO_DELETED',
+          'order',
+          row.order_number,
+          'Retention period expired'
+        );
+      } catch (err) {
+        console.error(`Cleanup error for ${row.order_number}:`, err.message);
+      }
     }
+  } catch (err) {
+    console.error('Cleanup job error:', err.message);
   }
 }
 

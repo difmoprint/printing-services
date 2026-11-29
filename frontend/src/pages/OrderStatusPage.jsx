@@ -9,12 +9,14 @@ import {
   RefreshCw,
   Shield,
   PlusCircle,
+  Loader2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getSocket } from '../services/socket';
 import { useLanguage } from '../i18n/LanguageContext';
 import StepIndicator from '../components/StepIndicator';
 import StatusBadge from '../components/StatusBadge';
+import PrintingIllustration from '../components/PrintingIllustration';
 
 export default function OrderStatusPage() {
   const { orderNumber } = useParams();
@@ -75,8 +77,9 @@ export default function OrderStatusPage() {
 
   if (loading) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-12 text-center text-slate-500">
-        Loading order...
+      <div className="max-w-2xl mx-auto px-4 py-14 text-center space-y-3 text-slate-500">
+        <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" />
+        <div className="text-sm font-semibold">Loading order...</div>
       </div>
     );
   }
@@ -105,19 +108,19 @@ export default function OrderStatusPage() {
   const isPrinting = order.status === 'Printing' || order.status === 'Paid';
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-6 sm:py-8 space-y-5">
+    <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4">
       <StepIndicator currentStep={5} />
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-7 shadow-xs space-y-6">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
           <div>
             <div className="text-xs text-slate-500">{t.orderNumberLabel}</div>
-            <div className="text-2xl font-extrabold font-mono text-slate-900">
+            <div className="text-xl sm:text-2xl font-extrabold font-mono text-slate-900">
               {order.order_number}
             </div>
           </div>
-          <div className="flex flex-col sm:items-end gap-1">
+          <div className="flex flex-col items-start sm:items-end gap-1">
             <div className="text-xs text-slate-500">{t.statusLabel}</div>
             <StatusBadge status={order.status} />
           </div>
@@ -141,7 +144,7 @@ export default function OrderStatusPage() {
                     stage.active ? 'bg-emerald-500' : 'bg-slate-200'
                   }`}
                 />
-                <div className={`text-[11px] font-semibold ${stage.active ? 'text-slate-900' : 'text-slate-400'}`}>
+                <div className={`text-[10px] sm:text-[11px] leading-tight font-semibold ${stage.active ? 'text-slate-900' : 'text-slate-400'}`}>
                   {stage.label}
                 </div>
               </div>
@@ -153,7 +156,7 @@ export default function OrderStatusPage() {
         {isCashPending && (
           <div className="bg-orange-50 border-2 border-orange-200 rounded-2xl p-5 text-center space-y-4">
             <h2 className="text-lg font-bold text-orange-950">{t.cashTokenTitle}</h2>
-            <div className="inline-block bg-white p-4 rounded-2xl border border-orange-200 shadow-xs">
+            <div className="inline-block bg-white p-4 rounded-2xl border border-orange-200">
               <QRCodeSVG
                 value={`CSC-CASH:${order.order_number}:${order.total_price_inr}`}
                 size={160}
@@ -168,8 +171,8 @@ export default function OrderStatusPage() {
 
         {/* Waiting for Admin Approval after Payment */}
         {isAdminApprovalPending && (
-          <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-6 text-center space-y-3">
-            <Clock className="w-12 h-12 text-amber-600 mx-auto animate-pulse" />
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-center space-y-2.5 animate-pop-in">
+            <PrintingIllustration variant="pending" />
             <h2 className="text-lg font-bold text-amber-950">{t.pendingAdminTitle}</h2>
             <p className="text-sm text-amber-800">{t.pendingAdminDesc}</p>
           </div>
@@ -177,11 +180,11 @@ export default function OrderStatusPage() {
 
         {/* Printing in progress */}
         {isPrinting && (
-          <div className="bg-teal-50 border border-teal-200 rounded-2xl p-6 text-center space-y-3">
-            <Printer className="w-12 h-12 text-teal-600 mx-auto animate-bounce" />
+          <div className="bg-teal-50 border border-teal-200 rounded-2xl p-5 text-center space-y-2.5 animate-pop-in">
+            <PrintingIllustration variant="printing" />
             <h2 className="text-lg font-bold text-teal-950">{t.statuses.Printing}</h2>
             <p className="text-sm text-teal-700 flex items-center justify-center gap-1.5">
-              <Clock className="w-4 h-4" />
+              <Clock className="w-4 h-4 animate-spin" />
               <span>~{order.estimated_seconds} {t.secondsUnit}</span>
             </p>
           </div>
@@ -189,8 +192,8 @@ export default function OrderStatusPage() {
 
         {/* Ready */}
         {isReady && (
-          <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-6 text-center space-y-3">
-            <CheckCircle2 className="w-14 h-14 text-emerald-600 mx-auto" />
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-2.5 animate-pop-in">
+            <PrintingIllustration variant="ready" />
             <h2 className="text-xl font-extrabold text-emerald-950">{t.collectionTitle}</h2>
             <p className="text-sm text-emerald-800">{t.collectionDesc}</p>
             {kiosk && (

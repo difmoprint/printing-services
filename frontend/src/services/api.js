@@ -3,10 +3,16 @@
 
 const STORAGE_KEY = 'csc_kiosk_preview_db_v1';
 
-const DEFAULT_PRICING = {
+let DEFAULT_PRICING = {
   bw: { a4: 2, a3: 5 },
   color: { a4: 10, a3: 20 },
 };
+
+export function setClientPricing(pricing) {
+  if (pricing?.bw && pricing?.color) {
+    DEFAULT_PRICING = pricing;
+  }
+}
 
 function loadPreviewDb() {
   const raw = localStorage.getItem(STORAGE_KEY);
@@ -101,12 +107,16 @@ function getAuthToken() {
   return localStorage.getItem('csc_admin_token') || '';
 }
 
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
 async function tryFetch(url, options = {}) {
   const token = getAuthToken();
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (API_BASE) headers['ngrok-skip-browser-warning'] = 'true';
 
-  const res = await fetch(url, { ...options, headers });
+  const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+  const res = await fetch(fullUrl, { ...options, headers });
   const contentType = res.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await res.json() : null;
   if (!res.ok) {
@@ -702,5 +712,23 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ printerName }),
     });
+  },
+
+  async printKioskPoster(kioskId, kioskUrl, imageDataUrl) {
+    return tryFetch(`/api/admin/kiosks/${encodeURIComponent(kioskId)}/print-poster`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kioskUrl, imageDataUrl }),
+    });
+  },
+
+  async updatePricing(pricing) {
+    const res = await tryFetch('/api/admin/pricing', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pricing),
+    });
+    if (res?.pricing) setClientPricing(res.pricing);
+    return res;
   },
 };
