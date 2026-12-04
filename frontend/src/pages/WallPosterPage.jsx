@@ -20,11 +20,12 @@ export default function WallPosterPage({ systemInfo }) {
   }, [kioskId]);
 
   const origin =
-    window.location.hostname === 'localhost' && systemInfo?.lanIp && systemInfo.lanIp !== 'localhost'
+    systemInfo?.publicUrl ||
+    (window.location.hostname === 'localhost' && systemInfo?.lanIp && systemInfo.lanIp !== 'localhost'
       ? `${window.location.protocol}//${systemInfo.lanIp}:${window.location.port}`
-      : window.location.origin;
+      : window.location.origin);
 
-  const kioskUrl = `${origin}/kiosk/${kioskId}`;
+  const kioskUrl = `${origin}/?kiosk=${encodeURIComponent(kioskId)}`;
 
   async function handleDirectPrint() {
     setPrintingDirect(true);
@@ -101,8 +102,8 @@ export default function WallPosterPage({ systemInfo }) {
         </div>
 
         {/* Big Scannable QR Code */}
-        <div className="inline-flex flex-col items-center bg-slate-50 p-6 rounded-3xl border-2 border-slate-200">
-          <QRCodeSVG value={kioskUrl} size={260} level="H" />
+        <div className="inline-flex flex-col items-center bg-white p-6 rounded-3xl border-2 border-slate-200">
+          <QRCodeSVG value={kioskUrl} size={260} level="M" includeMargin bgColor="#ffffff" fgColor="#000000" />
           <div className="mt-3 text-xs font-mono text-slate-500 break-all max-w-xs">
             {kioskUrl}
           </div>

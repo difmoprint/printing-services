@@ -62,7 +62,7 @@ async function seedDefaults() {
         id: 'kiosk-1',
         name: 'CSC Main Counter #1',
         location: 'Ground Floor, Main Hall',
-        printer_name: 'HP_M1136',
+        printer_name: 'HP LaserJet Professional M1136 MFP',
         printer_status: 'online',
         printer_error_message: '',
         is_active: 1,

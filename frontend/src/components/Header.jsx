@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Printer, Languages, ShieldCheck, LogOut, AlertTriangle } from 'lucide-react';
+import { Printer, Languages, ShieldCheck, LogOut, AlertTriangle, Home } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { api } from '../services/api';
 import { getSocket } from '../services/socket';
@@ -102,14 +102,23 @@ export default function Header({ systemInfo }) {
           </button>
 
           {isAdmin && hasToken ? (
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer transition"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.logout}</span>
-            </button>
+            <>
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Customer Dashboard</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.logout}</span>
+              </button>
+            </>
           ) : (
             <Link
               to={hasToken ? '/admin' : '/admin/login'}

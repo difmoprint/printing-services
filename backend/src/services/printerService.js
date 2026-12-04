@@ -93,7 +93,7 @@ async function listAvailableSystemPrinters() {
         '-Command',
         'Get-Printer | Select-Object Name, PrinterStatus, DriverName, PortName | ConvertTo-Json -Compress',
       ],
-      { timeout: 5000 }
+      { timeout: 15000 }
     );
     const trimmed = (stdout || '').trim();
     if (!trimmed) return [];
@@ -197,16 +197,119 @@ async function checkPrinterAvailability(kioskId) {
 }
 
 /**
- * Sends a local file path directly to the kiosk's OS-installed printer.
+ * Prints an image file directly to a Windows printer using .NET PrintDocument.
  */
-async function printFileToLocalOsPrinter(filePath, kiosk, order) {
-  if (process.platform === 'win32') {
+async function printImageOnWindows(imagePath, printerName, copies = 1) {
+  const safePath = imagePath.replace(/'/g, "''");
+  const safePrinter = String(printerName || '').replace(/'/g, "''");
+  const safeCopies = Math.max(1, Number(copies) || 1);
+  const psScript = `
+    Add-Type -AssemblyName System.Drawing
+    $img = [System.Drawing.Image]::FromFile('${safePath}')
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    $doc.PrinterSettings.PrinterName = '${safePrinter}'
+    $doc.PrinterSettings.Copies = ${safeCopies}
+    $doc.DocumentName = '${path.basename(imagePath).replace(/'/g, "''")}'
+    $doc.add_PrintPage({
+      param($sender, $e)
+      $bounds = $e.MarginBounds
+      $ratio = [Math]::Min($bounds.Width / $img.Width, $bounds.Height / $img.Height)
+      $w = [int]($img.Width * $ratio)
+      $h = [int]($img.Height * $ratio)
+      $x = $bounds.Left + [int](($bounds.Width - $w) / 2)
+      $y = $bounds.Top + [int](($bounds.Height - $h) / 2)
+      $e.Graphics.DrawImage($img, $x, $y, $w, $h)
+      $e.HasMorePages = $false
+    })
+    $doc.Print()
+    $img.Dispose()
+    $doc.Dispose()
+  `;
+  await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 30000 });
+}
+
+/**
+ * Dispatches a PDF file to a Windows printer using SumatraPDF (-print-to -silent) if installed,
+ * falling back to Adobe Acrobat (/t) or the shell PrintTo verb.
+ */
+async function printPdfOnWindows(pdfPath, printerName) {
+  const sumatraPaths = [
+    path.join(process.env.LOCALAPPDATA || '', 'SumatraPDF', 'SumatraPDF.exe'),
+    'C:\\Program Files\\SumatraPDF\\SumatraPDF.exe',
+    'C:\\Program Files (x86)\\SumatraPDF\\SumatraPDF.exe',
+  ];
+  const sumatraExe = sumatraPaths.find((p) => p && fs.existsSync(p));
+  if (sumatraExe) {
+    await execFileAsync(
+      sumatraExe,
+      ['-print-to', String(printerName || ''), '-silent', pdfPath],
+      { timeout: 30000 }
+    );
+    return;
+  }
+
+  const safePath = pdfPath.replace(/'/g, "''");
+  const safePrinter = String(printerName || '').replace(/'/g, "''");
+  const acrobatPaths = [
+    'C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe',
+    'C:\\Program Files (x86)\\Adobe\\Acrobat Reader DC\\Reader\\AcroRd32.exe',
+  ];
+  const acrobatExe = acrobatPaths.find((p) => fs.existsSync(p));
+
+  if (acrobatExe) {
+    const safeExe = acrobatExe.replace(/'/g, "''");
     await execFileAsync(
       'powershell.exe',
       [
         '-NoProfile',
         '-Command',
-        `Start-Process -FilePath '${filePath.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
+        `Start-Process -FilePath '${safeExe}' -ArgumentList '/n', '/t', '${safePath}', '${safePrinter}' -WindowStyle Hidden`,
+      ],
+      { timeout: 15000 }
+    );
+    return;
+  }
+
+  await execFileAsync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Start-Process -FilePath '${safePath}' -Verb PrintTo -ArgumentList '${safePrinter}' -WindowStyle Hidden`,
+    ],
+    { timeout: 15000 }
+  );
+}
+
+/**
+ * Sends a local file path directly to the kiosk's OS-installed printer.
+ */
+async function printFileToLocalOsPrinter(filePath, kiosk, order) {
+  if (process.platform === 'win32') {
+    const ext = path.extname(filePath || '').toLowerCase();
+    const isImage = ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff'].includes(ext);
+    const safePath = filePath.replace(/'/g, "''");
+    const safePrinter = String(kiosk.printer_name || '').replace(/'/g, "''");
+    const copies = Math.max(1, Number(order?.copies) || 1);
+
+    if (isImage) {
+      await printImageOnWindows(filePath, kiosk.printer_name, copies);
+      return;
+    }
+
+    if (ext === '.pdf') {
+      for (let i = 0; i < copies; i += 1) {
+        await printPdfOnWindows(filePath, kiosk.printer_name);
+      }
+      return;
+    }
+
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Start-Process -FilePath '${safePath}' -Verb PrintTo -ArgumentList '${safePrinter}' -WindowStyle Hidden`,
       ],
       { timeout: 15000 }
     );
@@ -648,20 +751,76 @@ async function printPosterToKiosk(kiosk, kioskUrl, actor = 'operator', imageData
     return result;
   }
 
+  if (process.platform === 'win32') {
+    if (dataMatch) {
+      const ext = dataMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+      const tmpImg = path.join(os.tmpdir(), `csc-poster-${kiosk.id}-${Date.now()}.${ext}`);
+      fs.writeFileSync(tmpImg, Buffer.from(dataMatch[2], 'base64'));
+      try {
+        await printImageOnWindows(tmpImg, kiosk.printer_name, 1);
+      } finally {
+        if (fs.existsSync(tmpImg)) fs.unlinkSync(tmpImg);
+      }
+    } else {
+      const qrPng = await QRCode.toBuffer(kioskUrl, { width: 420, margin: 2 });
+      const tmpQr = path.join(os.tmpdir(), `csc-qr-${kiosk.id}-${Date.now()}.png`);
+      fs.writeFileSync(tmpQr, qrPng);
+      const safeQr = tmpQr.replace(/'/g, "''");
+      const safePrinter = String(kiosk.printer_name || '').replace(/'/g, "''");
+      const safeKioskName = String(kiosk.name || '').toUpperCase().replace(/'/g, "''");
+      const safeUrl = String(kioskUrl || '').replace(/'/g, "''");
+      try {
+        const psScript = `
+          Add-Type -AssemblyName System.Drawing
+          $qr = [System.Drawing.Image]::FromFile('${safeQr}')
+          $doc = New-Object System.Drawing.Printing.PrintDocument
+          $doc.PrinterSettings.PrinterName = '${safePrinter}'
+          $doc.DocumentName = 'CSC Kiosk Poster'
+          $doc.add_PrintPage({
+            param($sender, $e)
+            $g = $e.Graphics
+            $b = $e.MarginBounds
+            $sf = New-Object System.Drawing.StringFormat
+            $sf.Alignment = [System.Drawing.StringAlignment]::Center
+            $fTitle = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)
+            $fSub = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)
+            $fBig = New-Object System.Drawing.Font('Segoe UI', 24, [System.Drawing.FontStyle]::Bold)
+            $fReg = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Regular)
+            $cx = $b.Left + ($b.Width / 2)
+            $y = $b.Top + 30
+            $g.DrawString('CSC SELF-SERVICE PRINTING CENTER', $fTitle, [System.Drawing.Brushes]::DarkGreen, $cx, $y, $sf)
+            $y += 45
+            $g.DrawString('${safeKioskName}', $fSub, [System.Drawing.Brushes]::Black, $cx, $y, $sf)
+            $y += 50
+            $g.DrawString('SCAN TO PRINT', $fBig, [System.Drawing.Brushes]::DarkGreen, $cx, $y, $sf)
+            $y += 60
+            $qrSize = 320
+            $g.DrawImage($qr, [int]($cx - ($qrSize / 2)), [int]$y, $qrSize, $qrSize)
+            $y += $qrSize + 25
+            $g.DrawString('${safeUrl}', $fReg, [System.Drawing.Brushes]::DimGray, $cx, $y, $sf)
+            $y += 35
+            $g.DrawString('1. Scan QR with phone camera   2. Upload PDF/JPG/PNG   3. Pay & Collect Print', $fReg, [System.Drawing.Brushes]::Black, $cx, $y, $sf)
+            $e.HasMorePages = $false
+          })
+          $doc.Print()
+          $qr.Dispose()
+          $doc.Dispose()
+        `;
+        await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 30000 });
+      } finally {
+        if (fs.existsSync(tmpQr)) fs.unlinkSync(tmpQr);
+      }
+    }
+    await logAudit(actor, 'PRINT_POSTER', 'kiosk', kiosk.id, `Direct printed poster to ${kiosk.printer_name}`);
+    return { ok: true, printerName: kiosk.printer_name, message: `Poster sent directly to "${kiosk.printer_name}".` };
+  }
+
   const tmpPdf = path.join(os.tmpdir(), `csc-poster-${kiosk.id}-${Date.now()}.pdf`);
   fs.writeFileSync(tmpPdf, pdfBytes);
 
   try {
     if (process.platform === 'win32') {
-      await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Start-Process -FilePath '${tmpPdf.replace(/'/g, "''")}' -Verb PrintTo -ArgumentList '${kiosk.printer_name.replace(/'/g, "''")}' -WindowStyle Hidden`,
-        ],
-        { timeout: 15000 }
-      );
+      await printPdfOnWindows(tmpPdf, kiosk.printer_name);
     } else {
       const foo2xqxBin = '/Users/rajesh/Documents/foo2zjs/foo2xqx';
       if (/m1136|p1102|m1005|m1212/i.test(kiosk.printer_name) && fs.existsSync(foo2xqxBin)) {
@@ -674,7 +833,14 @@ async function printPosterToKiosk(kiosk, kioskUrl, actor = 'operator', imageData
     await logAudit(actor, 'PRINT_POSTER', 'kiosk', kiosk.id, `Direct printed poster to ${kiosk.printer_name}`);
     return { ok: true, printerName: kiosk.printer_name, message: `Poster sent directly to "${kiosk.printer_name}".` };
   } finally {
-    if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
+    // Allow asynchronous Windows print spooler/viewer enough time to read the file before cleanup
+    setTimeout(() => {
+      try {
+        if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
+      } catch {
+        // ignore cleanup errors
+      }
+    }, 20000);
   }
 }
 
@@ -688,6 +854,7 @@ async function runPrinterHealthCheck() {
     const { kiosks } = collections();
     const allKiosks = await kiosks.find({}).toArray();
     const sysPrinters = await listAvailableSystemPrinters();
+    if (sysPrinters.length === 0) return;
 
     for (const kiosk of allKiosks) {
       if (!kiosk.printer_name) continue;

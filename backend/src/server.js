@@ -7,6 +7,7 @@ const cors = require('cors');
 const multer = require('multer');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { PDFDocument } = require('pdf-lib');
 
 const config = require('./config');
 const { initDb, collections, logAudit, nowIso } = require('./db');
@@ -106,6 +107,7 @@ app.get('/api/health', async (_req, res) => {
   res.json({
     ok: true,
     lanIp: config.lanIp,
+    publicUrl: config.publicUrl,
     paymentMode: config.paymentMode,
     printerMode: getPrinterMode(),
     printApprovalMode: await getPrintApprovalMode(),
@@ -136,28 +138,113 @@ app.get('/api/kiosks/:kioskId/printer-check', async (req, res) => {
   return res.json(result);
 });
 
-// Customer: Upload document & create order
-app.post('/api/orders', upload.single('document'), async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Please upload a PDF, JPG, or PNG file.' });
+// Customer: Upload 1 or more documents/photos & create order
+app.post('/api/orders', upload.array('document', 100), async (req, res) => {
+  const uploadedFiles = Array.isArray(req.files) && req.files.length > 0
+    ? req.files
+    : req.file
+    ? [req.file]
+    : [];
+
+  if (uploadedFiles.length === 0) {
+    return res.status(400).json({ error: 'Please upload at least one PDF, JPG, or PNG file.' });
   }
+
+  const cleanupUploaded = () => {
+    for (const f of uploadedFiles) {
+      try {
+        if (f?.path && fs.existsSync(f.path)) fs.unlinkSync(f.path);
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  };
 
   const kioskId = req.body.kioskId || 'kiosk-1';
   const kiosk = await collections().kiosks.findOne({ id: kioskId });
   if (!kiosk) {
-    fs.unlinkSync(req.file.path);
+    cleanupUploaded();
     return res.status(404).json({ error: 'Selected kiosk not found.' });
   }
 
+  let finalPath = uploadedFiles[0].path;
+  let finalStoredFilename = uploadedFiles[0].filename;
+  let finalOriginalFilename = uploadedFiles[0].originalname;
+  let finalMimeType = uploadedFiles[0].mimetype;
+  let finalSizeBytes = uploadedFiles[0].size;
+  let finalPageCount = 1;
+
+  let parsedCopyCounts = [];
   try {
-    const inspected = await inspectAndValidateUpload(
-      req.file.path,
-      req.file.originalname,
-      req.file.mimetype
-    );
+    if (req.body.copyCounts) {
+      const parsed = JSON.parse(req.body.copyCounts);
+      if (Array.isArray(parsed)) parsedCopyCounts = parsed.map((n) => Math.max(1, Number(n) || 1));
+    }
+  } catch {
+    parsedCopyCounts = [];
+  }
+  const hasMultipleCopies = parsedCopyCounts.some((c) => c > 1);
+
+  try {
+    if (uploadedFiles.length === 1 && !hasMultipleCopies) {
+      const inspected = await inspectAndValidateUpload(
+        uploadedFiles[0].path,
+        uploadedFiles[0].originalname,
+        uploadedFiles[0].mimetype
+      );
+      finalMimeType = inspected.mimeType;
+      finalSizeBytes = inspected.fileSizeBytes;
+      finalPageCount = inspected.pageCount;
+    } else {
+      const mergedPdf = await PDFDocument.create();
+      for (let i = 0; i < uploadedFiles.length; i += 1) {
+        const f = uploadedFiles[i];
+        const repeatCount = parsedCopyCounts[i] || 1;
+        const inspected = await inspectAndValidateUpload(f.path, f.originalname, f.mimetype);
+        const bytes = fs.readFileSync(f.path);
+        if (inspected.mimeType === 'application/pdf') {
+          const srcPdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+          const indices = srcPdf.getPageIndices();
+          for (let c = 0; c < repeatCount; c += 1) {
+            const copied = await mergedPdf.copyPages(srcPdf, indices);
+            copied.forEach((p) => mergedPdf.addPage(p));
+          }
+        } else {
+          const img = inspected.mimeType === 'image/png'
+            ? await mergedPdf.embedPng(bytes)
+            : await mergedPdf.embedJpg(bytes);
+          const margin = 24;
+          const maxW = 595.28 - margin * 2;
+          const maxH = 841.89 - margin * 2;
+          const scale = Math.min(maxW / img.width, maxH / img.height);
+          const w = img.width * scale;
+          const h = img.height * scale;
+          for (let c = 0; c < repeatCount; c += 1) {
+            const page = mergedPdf.addPage([595.28, 841.89]); // A4
+            page.drawImage(img, {
+              x: (595.28 - w) / 2,
+              y: (841.89 - h) / 2,
+              width: w,
+              height: h,
+            });
+          }
+        }
+      }
+
+      const mergedBytes = await mergedPdf.save();
+      finalStoredFilename = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.pdf`;
+      finalPath = path.join(config.uploadDir, finalStoredFilename);
+      fs.writeFileSync(finalPath, mergedBytes);
+      cleanupUploaded();
+
+      finalOriginalFilename = `${uploadedFiles.length} files (${uploadedFiles.map((f) => f.originalname).join(', ')})`;
+      finalMimeType = 'application/pdf';
+      finalSizeBytes = mergedBytes.length;
+      finalPageCount = mergedPdf.getPageCount();
+    }
 
     const quote = calculatePrintQuote({
-      pageCount: inspected.pageCount,
+      pageCount: finalPageCount,
       colorMode: req.body.colorMode,
       paperSize: req.body.paperSize,
       sides: req.body.sides,
@@ -173,10 +260,10 @@ app.post('/api/orders', upload.single('document'), async (req, res) => {
       order_number: orderNumber,
       kiosk_id: kioskId,
       access_token: accessToken,
-      original_filename: req.file.originalname,
-      stored_filename: req.file.filename,
-      mime_type: inspected.mimeType,
-      file_size_bytes: inspected.fileSizeBytes,
+      original_filename: finalOriginalFilename,
+      stored_filename: finalStoredFilename,
+      mime_type: finalMimeType,
+      file_size_bytes: finalSizeBytes,
       page_count: quote.pageCount,
       color_mode: quote.colorMode,
       paper_size: quote.paperSize,
@@ -201,25 +288,30 @@ app.post('/api/orders', upload.single('document'), async (req, res) => {
     };
 
     await collections().orders.insertOne(orderDoc);
-    const fileBuffer = fs.readFileSync(req.file.path);
-    await collections().orderFiles.updateOne(
-      { order_number: orderNumber },
-      {
-        $set: {
-          order_number: orderNumber,
-          stored_filename: req.file.filename,
-          mime_type: inspected.mimeType,
-          data: fileBuffer,
-          created_at: now,
+    const fileBuffer = fs.readFileSync(finalPath);
+    // Persist backup buffer to MongoDB asynchronously so local upload responds in <1s
+    void collections()
+      .orderFiles.updateOne(
+        { order_number: orderNumber },
+        {
+          $set: {
+            order_number: orderNumber,
+            stored_filename: finalStoredFilename,
+            mime_type: finalMimeType,
+            data: fileBuffer,
+            created_at: now,
+          },
         },
-      },
-      { upsert: true }
-    );
-    const order = await collections().orders.findOne({ order_number: orderNumber });
-    emitOrderUpdate(order);
-    return res.status(201).json({ order });
+        { upsert: true }
+      )
+      .catch(() => {});
+    emitOrderUpdate(orderDoc);
+    return res.status(201).json({ order: orderDoc });
   } catch (err) {
-    if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    cleanupUploaded();
+    if (finalPath && fs.existsSync(finalPath)) {
+      try { fs.unlinkSync(finalPath); } catch { /* ignore */ }
+    }
     return res.status(400).json({ error: err.message });
   }
 });
@@ -599,6 +691,49 @@ app.patch('/api/admin/pricing', requireAdmin, async (req, res) => {
   );
   emitSettingsUpdate({ pricing: nextPricing });
   return res.json({ pricing: nextPricing });
+});
+
+// Admin: Persistent date-based notes (stored in MongoDB)
+app.get('/api/admin/notes', requireAdmin, async (_req, res) => {
+  const row = await collections().settings.findOne({ key: 'admin_notes' });
+  const notes = Array.isArray(row?.value) ? row.value : [];
+  return res.json({ notes });
+});
+
+app.post('/api/admin/notes', requireAdmin, async (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  const date = String(req.body?.date || '').trim();
+  if (!text) return res.status(400).json({ error: 'Note text is required.' });
+
+  const row = await collections().settings.findOne({ key: 'admin_notes' });
+  const existing = Array.isArray(row?.value) ? row.value : [];
+  const next = [
+    {
+      id: String(Date.now()),
+      date,
+      text,
+      createdAt: new Date().toLocaleString('en-IN'),
+    },
+    ...existing,
+  ];
+  await collections().settings.updateOne(
+    { key: 'admin_notes' },
+    { $set: { key: 'admin_notes', value: next, updated_at: nowIso() } },
+    { upsert: true }
+  );
+  return res.status(201).json({ notes: next });
+});
+
+app.delete('/api/admin/notes/:id', requireAdmin, async (req, res) => {
+  const row = await collections().settings.findOne({ key: 'admin_notes' });
+  const existing = Array.isArray(row?.value) ? row.value : [];
+  const next = existing.filter((n) => String(n.id) !== String(req.params.id));
+  await collections().settings.updateOne(
+    { key: 'admin_notes' },
+    { $set: { key: 'admin_notes', value: next, updated_at: nowIso() } },
+    { upsert: true }
+  );
+  return res.json({ notes: next });
 });
 
 app.patch('/api/admin/settings', requireAdmin, async (req, res) => {

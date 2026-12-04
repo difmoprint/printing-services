@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Printer, AlertTriangle, FileText, Palette, Image as ImageIcon, BookOpen, Maximize2, ArrowLeft, CheckCircle2, RefreshCw, Loader2 } from 'lucide-react';
+import { Printer, AlertTriangle, FileText, Palette, Image as ImageIcon, BookOpen, Maximize2, ArrowLeft, CheckCircle2, RefreshCw, Loader2, CreditCard } from 'lucide-react';
 import { api, computeQuoteClientPreview } from '../services/api';
 import { getSocket } from '../services/socket';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -10,6 +10,7 @@ import DocumentPreview from '../components/DocumentPreview';
 import PrintOptionsForm from '../components/PrintOptionsForm';
 import PaymentSelector from '../components/PaymentSelector';
 import PrinterStatusBadge from '../components/PrinterStatusBadge';
+import IdCardModal from '../components/IdCardModal';
 
 export default function KioskOrderPage({ systemInfo }) {
   const { kioskId } = useParams();
@@ -19,11 +20,12 @@ export default function KioskOrderPage({ systemInfo }) {
 
   const initialOrder = location.state?.initialOrder || null;
   const initialFile = location.state?.initialFile || null;
+  const initialFiles = location.state?.initialFiles || (initialFile ? [initialFile] : []);
 
   const [kiosk, setKiosk] = useState(null);
   const [step, setStep] = useState(initialOrder ? 3 : 1); // 1: Service, 2: Upload, 3: Options, 4: Payment
   const [selectedService, setSelectedService] = useState(null);
-  const [file, setFile] = useState(initialFile);
+  const [files, setFiles] = useState(initialFiles);
   const [order, setOrder] = useState(initialOrder);
   const [options, setOptions] = useState({
     colorMode: 'bw',
@@ -33,7 +35,9 @@ export default function KioskOrderPage({ systemInfo }) {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showIdModal, setShowIdModal] = useState(false);
   const [printerCheck, setPrinterCheck] = useState({ checking: true, available: true, reason: '' });
+  const pricing = systemInfo?.pricing || { bw: { a4: 5, a3: 5 }, color: { a4: 10, a3: 20 } };
 
   const runPrinterCheck = useCallback(async () => {
     setPrinterCheck((prev) => ({ ...prev, checking: true }));
@@ -71,16 +75,18 @@ export default function KioskOrderPage({ systemInfo }) {
     });
   }, [order?.page_count, options]);
 
-  const handleFileSelected = async (selectedFile) => {
+  const handleFileSelected = async (selected) => {
+    const nextFiles = Array.isArray(selected) ? selected : selected ? [selected] : [];
+    if (nextFiles.length === 0) return;
     setError('');
     setLoading(true);
     try {
       const res = await api.createOrderUpload({
         kioskId,
-        file: selectedFile,
+        files: nextFiles,
         ...options,
       });
-      setFile(selectedFile);
+      setFiles(nextFiles);
       setOrder(res.order);
       setStep(3);
     } catch (err) {
@@ -88,6 +94,17 @@ export default function KioskOrderPage({ systemInfo }) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRemoveFile = async (removeIdx) => {
+    const remaining = files.filter((_, i) => i !== removeIdx);
+    if (remaining.length === 0) {
+      setFiles([]);
+      setOrder(null);
+      setStep(2);
+      return;
+    }
+    await handleFileSelected(remaining);
   };
 
   const handleProceedToPayment = async () => {
@@ -115,7 +132,49 @@ export default function KioskOrderPage({ systemInfo }) {
         setError(check.reason || t.printerUnavailableMsg);
         return null;
       }
-      return await api.initiateOnlinePayment(order.order_number);
+      const session = await api.initiateOnlinePayment(order.order_number);
+      if (session?.mode === 'razorpay') {
+        if (typeof window.Razorpay !== 'function') {
+          setError('Razorpay checkout script failed to load. Please refresh and try again.');
+          return null;
+        }
+        const rzp = new window.Razorpay({
+          key: session.keyId,
+          amount: session.amountPaise,
+          currency: session.currency || 'INR',
+          name: 'CSC Center',
+          description: `Print Order ${order.order_number}`,
+          order_id: session.gatewayOrderId,
+          handler: async (response) => {
+            setError('');
+            setLoading(true);
+            try {
+              await api.verifyOnlinePayment(order.order_number, {
+                gatewayOrderId: response.razorpay_order_id,
+                gatewayPaymentId: response.razorpay_payment_id,
+                signature: response.razorpay_signature,
+              });
+              navigate(`/order/${encodeURIComponent(order.order_number)}`);
+            } catch (err) {
+              setError(err.message || 'Payment verification failed');
+            } finally {
+              setLoading(false);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setError('Payment cancelled. You can try again.');
+            },
+          },
+          theme: { color: '#059669' },
+        });
+        rzp.on('payment.failed', (resp) => {
+          setError(resp?.error?.description || 'Payment failed. Please try again.');
+        });
+        rzp.open();
+        return null;
+      }
+      return session;
     } catch (err) {
       setError(err.message);
       return null;
@@ -194,7 +253,7 @@ export default function KioskOrderPage({ systemInfo }) {
                 id: 'bw_doc',
                 title: t.serviceBwDoc,
                 desc: t.serviceBwDocDesc,
-                price: '₹2 / page',
+                price: `₹${pricing.bw.a4} / page`,
                 icon: FileText,
                 tone: 'border-slate-200 hover:border-emerald-500 bg-slate-50/70',
                 iconTone: 'bg-slate-200 text-slate-800',
@@ -204,7 +263,7 @@ export default function KioskOrderPage({ systemInfo }) {
                 id: 'color_doc',
                 title: t.serviceColorDoc,
                 desc: t.serviceColorDocDesc,
-                price: '₹10 / page',
+                price: `₹${pricing.color.a4} / page`,
                 icon: Palette,
                 tone: 'border-emerald-200 hover:border-emerald-500 bg-emerald-50/50',
                 iconTone: 'bg-emerald-100 text-emerald-700',
@@ -214,7 +273,7 @@ export default function KioskOrderPage({ systemInfo }) {
                 id: 'photo',
                 title: t.servicePhoto,
                 desc: t.servicePhotoDesc,
-                price: '₹10 / page',
+                price: `₹${pricing.color.a4} / page`,
                 icon: ImageIcon,
                 tone: 'border-teal-200 hover:border-teal-500 bg-teal-50/50',
                 iconTone: 'bg-teal-100 text-teal-700',
@@ -224,7 +283,7 @@ export default function KioskOrderPage({ systemInfo }) {
                 id: 'double_bw',
                 title: t.serviceDouble,
                 desc: t.serviceDoubleDesc,
-                price: '₹2 / page',
+                price: `₹${pricing.bw.a4} / page`,
                 icon: BookOpen,
                 tone: 'border-indigo-200 hover:border-indigo-500 bg-indigo-50/40',
                 iconTone: 'bg-indigo-100 text-indigo-700',
@@ -234,11 +293,21 @@ export default function KioskOrderPage({ systemInfo }) {
                 id: 'a3_large',
                 title: t.serviceA3,
                 desc: t.serviceA3Desc,
-                price: '₹5+ / page',
+                price: `₹${pricing.bw.a3}+ / page`,
                 icon: Maximize2,
-                tone: 'border-amber-200 hover:border-amber-500 bg-amber-50/40 sm:col-span-2',
+                tone: 'border-amber-200 hover:border-amber-500 bg-amber-50/40',
                 iconTone: 'bg-amber-100 text-amber-800',
                 preset: { colorMode: 'bw', paperSize: 'a3', sides: 'single', copies: 1 },
+              },
+              {
+                id: 'id_card',
+                title: 'Aadhaar / PAN / DL Card',
+                desc: 'Front + Back auto-align on 1 A4 page',
+                price: `₹${pricing.bw.a4}–${pricing.color.a4}`,
+                icon: CreditCard,
+                tone: 'border-indigo-200 hover:border-indigo-500 bg-indigo-50/60',
+                iconTone: 'bg-indigo-100 text-indigo-700',
+                isIdCard: true,
               },
             ].map((svc) => {
               const Icon = svc.icon;
@@ -247,6 +316,10 @@ export default function KioskOrderPage({ systemInfo }) {
                   key={svc.id}
                   type="button"
                   onClick={() => {
+                    if (svc.isIdCard) {
+                      setShowIdModal(true);
+                      return;
+                    }
                     setSelectedService(svc);
                     setOptions(svc.preset);
                     setStep(2);
@@ -302,11 +375,21 @@ export default function KioskOrderPage({ systemInfo }) {
       {step === 3 && order && (
         <div className="space-y-5">
           <DocumentPreview
-            file={file}
+            files={files}
             order={order}
+            onRemoveFile={handleRemoveFile}
             onChangeFile={() => {
+              if (location.state?.fromLanding) {
+                navigate('/', {
+                  state: {
+                    restoredFiles: location.state.rawFiles || [],
+                    restoredCopies: location.state.rawCopies || {},
+                  },
+                });
+                return;
+              }
               setStep(2);
-              setFile(null);
+              setFiles([]);
               setOrder(null);
             }}
           />
@@ -314,7 +397,18 @@ export default function KioskOrderPage({ systemInfo }) {
             options={options}
             setOptions={setOptions}
             quote={quote}
-            onBack={() => setStep(2)}
+            onBack={() => {
+              if (location.state?.fromLanding) {
+                navigate('/', {
+                  state: {
+                    restoredFiles: location.state.rawFiles || [],
+                    restoredCopies: location.state.rawCopies || {},
+                  },
+                });
+                return;
+              }
+              setStep(2);
+            }}
             onNext={handleProceedToPayment}
             loading={loading}
           />
@@ -367,6 +461,16 @@ export default function KioskOrderPage({ systemInfo }) {
           />
         </div>
       )}
+      <IdCardModal
+        open={showIdModal}
+        onClose={() => setShowIdModal(false)}
+        submitting={loading}
+        onSubmitIdSheet={async (mergedFile) => {
+          setShowIdModal(false);
+          setOptions({ colorMode: 'color', paperSize: 'a4', sides: 'single', copies: 1 });
+          await handleFileSelected([mergedFile]);
+        }}
+      />
     </div>
   );
 }

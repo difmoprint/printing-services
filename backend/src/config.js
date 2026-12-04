@@ -1,6 +1,6 @@
 const path = require('path');
 const os = require('os');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '../.env'), override: true });
 
 function getLanIp() {
   const nets = os.networkInterfaces();
@@ -20,6 +20,7 @@ const isVercel = Boolean(process.env.VERCEL);
 module.exports = {
   port: Number(process.env.PORT || 4000),
   frontendUrl: process.env.FRONTEND_URL || '*',
+  publicUrl: (process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
   lanIp: process.env.PUBLIC_HOST || getLanIp(),
   jwtSecret: process.env.JWT_SECRET || 'humanless-printer-dev-secret-change-me',
   adminUsername: process.env.ADMIN_USERNAME || 'admin',

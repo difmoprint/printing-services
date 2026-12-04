@@ -8,18 +8,25 @@ export default function FileUploadZone({ maxFileSizeMb = 20, onFileSelected, err
   const { t } = useLanguage();
   const inputRef = useRef(null);
 
-  const handleFile = (file) => {
+  const handleFiles = (fileList) => {
     setError('');
-    if (!file) return;
-    if (!ALLOWED_TYPES.has(file.type)) {
-      setError(t.invalidFileType);
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    if (files.length > 20) {
+      setError('Maximum 20 files allowed at once.');
       return;
     }
-    if (file.size > maxFileSizeMb * 1024 * 1024) {
-      setError(t.fileTooLarge);
-      return;
+    for (const file of files) {
+      if (!ALLOWED_TYPES.has(file.type)) {
+        setError(t.invalidFileType);
+        return;
+      }
+      if (file.size > maxFileSizeMb * 1024 * 1024) {
+        setError(t.fileTooLarge);
+        return;
+      }
     }
-    onFileSelected(file);
+    onFileSelected(files);
   };
 
   return (
@@ -30,9 +37,10 @@ export default function FileUploadZone({ maxFileSizeMb = 20, onFileSelected, err
       <input
         ref={inputRef}
         type="file"
+        multiple
         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
         className="hidden"
-        onChange={(e) => handleFile(e.target.files?.[0])}
+        onChange={(e) => handleFiles(e.target.files)}
       />
 
       <button
@@ -42,7 +50,7 @@ export default function FileUploadZone({ maxFileSizeMb = 20, onFileSelected, err
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
-          handleFile(e.dataTransfer.files?.[0]);
+          handleFiles(e.dataTransfer.files);
         }}
         className="w-full border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50 rounded-2xl p-8 sm:p-10 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition disabled:opacity-60"
       >

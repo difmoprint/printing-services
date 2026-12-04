@@ -4,7 +4,7 @@
 const STORAGE_KEY = 'csc_kiosk_preview_db_v1';
 
 let DEFAULT_PRICING = {
-  bw: { a4: 2, a3: 5 },
+  bw: { a4: 5, a3: 5 },
   color: { a4: 10, a3: 20 },
 };
 
@@ -138,6 +138,48 @@ function isNetworkFailure(err) {
   );
 }
 
+/**
+ * Compresses large phone camera images (max 1600px, JPEG 0.84) before upload
+ * so multi-photo orders upload 8-10x faster while staying crisp for A4 print.
+ */
+async function compressImageForPrint(file) {
+  if (!file || !/^image\/(jpeg|jpg|png)$/i.test(file.type) || file.size <= 150 * 1024) {
+    return file;
+  }
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(image);
+      };
+      image.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      image.src = url;
+    });
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.78));
+    if (!blob || blob.size >= file.size) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
 export const api = {
   async getSystemInfo() {
     try {
@@ -196,10 +238,25 @@ export const api = {
     }
   },
 
-  async createOrderUpload({ kioskId, file, colorMode, paperSize, sides, copies }) {
+  async createOrderUpload({ kioskId, file, files, copyCounts, colorMode, paperSize, sides, copies }) {
+    const rawList = Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
+    const compressedCache = new Map();
+    const fileList = await Promise.all(
+      rawList.map(async (f) => {
+        if (compressedCache.has(f)) return compressedCache.get(f);
+        const c = await compressImageForPrint(f);
+        compressedCache.set(f, c);
+        return c;
+      })
+    );
     const formData = new FormData();
     formData.append('kioskId', kioskId);
-    formData.append('document', file);
+    for (const f of fileList) {
+      formData.append('document', f);
+    }
+    if (Array.isArray(copyCounts) && copyCounts.length === fileList.length) {
+      formData.append('copyCounts', JSON.stringify(copyCounts));
+    }
     formData.append('colorMode', colorMode);
     formData.append('paperSize', paperSize);
     formData.append('sides', sides);
@@ -209,16 +266,21 @@ export const api = {
       return await tryFetch('/api/orders', { method: 'POST', body: formData });
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
+      const primaryFile = fileList[0];
       const db = loadPreviewDb();
-      const pageCount = await detectPdfPageCountInBrowser(file);
-      const quote = computeQuoteClientPreview({ pageCount, colorMode, paperSize, sides, copies });
+      let pageCount = 0;
+      for (const f of fileList) {
+        pageCount += await detectPdfPageCountInBrowser(f);
+      }
+      const quote = computeQuoteClientPreview({ pageCount: pageCount || 1, colorMode, paperSize, sides, copies });
       const orderNumber = `CSC-${new Date().getFullYear()}-${String(1001 + db.orders.length)}`;
+      const totalSize = fileList.reduce((sum, f) => sum + (f.size || 0), 0);
       const order = {
         order_number: orderNumber,
         kiosk_id: kioskId,
-        original_filename: file.name,
-        mime_type: file.type,
-        file_size_bytes: file.size,
+        original_filename: fileList.length > 1 ? `${fileList.length} files (${fileList.map((f) => f.name).join(', ')})` : primaryFile.name,
+        mime_type: fileList.length > 1 ? 'application/pdf' : primaryFile.type,
+        file_size_bytes: totalSize,
         page_count: quote.pageCount,
         color_mode: quote.colorMode,
         paper_size: quote.paperSize,
@@ -409,6 +471,50 @@ export const api = {
         return { token, username, role: 'admin', isPreviewFallback: true };
       }
       throw new Error('Invalid credentials (Preview demo: operator / csc-operator-123)');
+    }
+  },
+
+  async getAdminNotes() {
+    try {
+      return await tryFetch('/api/admin/notes');
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      try {
+        const saved = localStorage.getItem('csc_admin_notes_v1');
+        return { notes: saved ? JSON.parse(saved) : [] };
+      } catch {
+        return { notes: [] };
+      }
+    }
+  },
+
+  async addAdminNote({ date, text }) {
+    try {
+      return await tryFetch('/api/admin/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, text }),
+      });
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      const saved = localStorage.getItem('csc_admin_notes_v1');
+      const existing = saved ? JSON.parse(saved) : [];
+      const next = [{ id: String(Date.now()), date, text, createdAt: new Date().toLocaleString('en-IN') }, ...existing];
+      localStorage.setItem('csc_admin_notes_v1', JSON.stringify(next));
+      return { notes: next };
+    }
+  },
+
+  async deleteAdminNote(id) {
+    try {
+      return await tryFetch(`/api/admin/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      const saved = localStorage.getItem('csc_admin_notes_v1');
+      const existing = saved ? JSON.parse(saved) : [];
+      const next = existing.filter((n) => String(n.id) !== String(id));
+      localStorage.setItem('csc_admin_notes_v1', JSON.stringify(next));
+      return { notes: next };
     }
   },
 

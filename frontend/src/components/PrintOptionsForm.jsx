@@ -91,37 +91,6 @@ export default function PrintOptionsForm({
           </div>
         </div>
 
-        {/* Copies */}
-        <div>
-          <label className="block text-sm font-semibold text-slate-700 mb-2">
-            {t.copiesLabel}
-          </label>
-          <div className="inline-flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                setOptions({ ...options, copies: Math.max(1, options.copies - 1) })
-              }
-              className="w-11 h-11 rounded-lg bg-white border border-slate-300 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-              aria-label="Decrease copies"
-            >
-              <Minus className="w-5 h-5" />
-            </button>
-            <span className="w-12 text-center text-xl font-bold text-slate-900">
-              {options.copies}
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setOptions({ ...options, copies: Math.min(100, options.copies + 1) })
-              }
-              className="w-11 h-11 rounded-lg bg-white border border-slate-300 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-              aria-label="Increase copies"
-            >
-              <Plus className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
       </div>
 
       {/* Live Quote Summary */}
