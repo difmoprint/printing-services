@@ -8,7 +8,7 @@ const QRCode = require('qrcode');
 const config = require('../config');
 const { collections, logAudit, nowIso } = require('../db');
 const { getSafeUploadPath } = require('./fileService');
-const { emitOrderUpdate } = require('../socket');
+const { emitOrderUpdate, emitKioskUpdate } = require('../socket');
 
 const execFileAsync = promisify(execFile);
 const activePrintTimers = new Map();
