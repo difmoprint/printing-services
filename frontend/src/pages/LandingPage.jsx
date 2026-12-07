@@ -137,7 +137,7 @@ export default function LandingPage({ systemInfo }) {
   return (
     <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5">
       {/* Hero */}
-      <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 text-white rounded-2xl p-4 sm:p-6 space-y-4">
+      <section className="bg-gradient-to-br from-sky-500 via-sky-600 to-cyan-600 text-white rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm">
         <div className="max-w-2xl space-y-2">
           <h1 className="text-xl sm:text-2xl font-extrabold leading-tight">
             {t.heroTitle}
@@ -157,7 +157,7 @@ export default function LandingPage({ systemInfo }) {
             { num: '3', label: t.howStep3 },
           ].map((s) => (
             <div key={s.num} className="bg-white/10 rounded-xl px-2 py-2 flex items-center gap-1.5 sm:gap-2">
-              <span className="w-5 h-5 rounded-full bg-white text-emerald-700 font-extrabold text-[11px] flex items-center justify-center shrink-0">
+              <span className="w-5 h-5 rounded-full bg-white text-sky-600 font-extrabold text-[11px] flex items-center justify-center shrink-0">
                 {s.num}
               </span>
               <span className="text-[11px] sm:text-xs font-semibold leading-tight">{s.label}</span>
