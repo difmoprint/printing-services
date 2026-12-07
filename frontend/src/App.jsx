@@ -26,7 +26,7 @@ export default function App() {
   return (
     <LanguageProvider>
       <BrowserRouter>
-        <div className="min-h-screen flex flex-col bg-slate-50 overflow-x-clip">
+        <div className="min-h-screen flex flex-col overflow-x-clip">
           <Header systemInfo={systemInfo} />
           <main className="flex-1">
             <Routes>
