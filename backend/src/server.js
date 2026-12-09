@@ -492,7 +492,7 @@ app.get('/api/admin/summary', requireAdmin, async (_req, res) => {
   const todayPrefix = `^${new Date().toISOString().slice(0, 10)}`;
   const [todayOrders, paidTodayDocs, pendingCash, pendingApproval, failedJobs, printApprovalMode] =
     await Promise.all([
-      orders.countDocuments({ created_at: { $regex: todayPrefix } }),
+      orders.countDocuments({ created_at: { $regex: todayPrefix }, status: { $in: ['Completed', 'Printed', 'Collected'] } }),
       orders
         .find({ created_at: { $regex: todayPrefix }, payment_status: 'paid' }, { projection: { total_price_inr: 1 } })
         .toArray(),

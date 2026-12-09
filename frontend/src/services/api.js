@@ -527,7 +527,7 @@ export const api = {
       const today = new Date().toISOString().slice(0, 10);
       const todayOrders = db.orders.filter((o) => (o.created_at || '').startsWith(today));
       return {
-        todayOrders: todayOrders.length,
+        todayOrders: todayOrders.filter((o) => ['Completed', 'Printed', 'Collected'].includes(o.status)).length,
         todayRevenue: todayOrders
           .filter((o) => o.payment_status === 'paid')
           .reduce((acc, o) => acc + Number(o.total_price_inr || 0), 0),
